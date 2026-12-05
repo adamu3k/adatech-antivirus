@@ -1,0 +1,76 @@
+{
+  "version": "2026.12.03.2",
+  "hashes": [
+    {
+      "sha256": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f",
+      "name": "EICAR-Test-File (not a virus)",
+      "severity": "high",
+      "category": "test"
+    }
+  ],
+  "patterns": [
+    {
+      "name": "EICAR-Test-File (not a virus)",
+      "hex": "58354F2150254041505B345C505A58353428505E2937434329377D2445494341522D5354414E444152442D414E544956495255532D544553542D46494C452124482B482A",
+      "severity": "high",
+      "category": "test"
+    },
+    {
+      "name": "HackTool.Mimikatz.A",
+      "hex": "73 65 6B 75 72 6C 73 61 3A 3A 6C 6F 67 6F 6E 70 61 73 73 77 6F 72 64 73",
+      "severity": "high"
+    },
+    {
+      "name": "HackTool.Mimikatz.B",
+      "hex": "67 65 6E 74 69 6C 6B 69 77 69",
+      "severity": "high",
+      "target": "pe"
+    },
+    {
+      "name": "Ransom.Generic.ShadowCopyWipe",
+      "hex": "64 65 6C 65 74 65 20 73 68 61 64 6F 77 73 20 2F 61 6C 6C",
+      "severity": "high"
+    },
+    {
+      "name": "Ransom.Generic.Note",
+      "hex": "41 6C 6C 20 6F 66 20 79 6F 75 72 20 66 69 6C 65 73 20 68 61 76 65 20 62 65 65 6E 20 65 6E 63 72 79 70 74 65 64",
+      "severity": "medium",
+      "category": "suspicious"
+    },
+    {
+      "name": "PUA.CoinMiner.Stratum",
+      "hex": "73 74 72 61 74 75 6D 2B 74 63 70 3A 2F 2F",
+      "severity": "medium",
+      "category": "pua"
+    },
+    {
+      "name": "Backdoor.PHP.WebShell.A",
+      "hex": "65 76 61 6C 28 62 61 73 65 36 34 5F 64 65 63 6F 64 65 28 24 5F 50 4F 53 54",
+      "severity": "high"
+    },
+    {
+      "name": "Backdoor.PHP.C99Shell",
+      "hex": "63 39 39 73 68 65 6C 6C",
+      "severity": "high"
+    },
+    {
+      "name": "Trojan.AmsiBypass.Generic",
+      "hex": "41 6D 73 69 49 6E 69 74 46 61 69 6C 65 64",
+      "severity": "high"
+    },
+    {
+      "name": "Exploit.Log4Shell.Attempt",
+      "hex": "24 7B 6A 6E 64 69 3A 6C 64 61 70 3A 2F 2F",
+      "severity": "medium",
+      "category": "suspicious"
+    },
+    {
+      "name": "PUA.HackTool.LaZagne",
+      "hex": "4C 61 5A 61 67 6E 65",
+      "severity": "medium",
+      "category": "pua",
+      "target": "pe"
+    }
+  ],
+  "domains": []
+}

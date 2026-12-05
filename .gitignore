@@ -1,0 +1,18 @@
+# Rust build output
+/target
+installer/target
+
+# Built single-file installer (rebuild with: cargo build --release --manifest-path installer/Cargo.toml)
+AdatechSetup.exe
+
+# License signing PRIVATE key — must NEVER be committed or shared
+backend/keys/
+*.pem
+
+# Local data / secrets
+*.local
+.env
+
+# OS cruft
+Thumbs.db
+desktop.ini

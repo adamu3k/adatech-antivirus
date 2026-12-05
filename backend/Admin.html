@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Adatech — Admin</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --accent:#2563eb; --bad:#dc2626; --good:#16a34a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--txt); }
+  .wrap { max-width:1000px; margin:0 auto; padding:24px; }
+  h1 { font-size:24px; } h2 { font-size:18px; margin-top:28px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin:14px 0; }
+  input, select, button { font-size:14px; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:#0b1220; color:var(--txt); }
+  button { background:var(--accent); border:none; cursor:pointer; font-weight:600; }
+  button.ghost { background:transparent; border:1px solid var(--line); }
+  button.danger { background:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .muted { color:var(--muted); }
+  code { background:#0b1220; padding:2px 6px; border-radius:6px; }
+  .gate { max-width:420px; margin:80px auto; text-align:center; }
+  .pill { padding:2px 8px; border-radius:999px; font-size:11px; }
+  .pill.active { background:rgba(22,163,74,.2); color:#4ade80; }
+  .pill.revoked { background:rgba(220,38,38,.2); color:#f87171; }
+  .pill.unused { background:rgba(148,163,184,.2); color:#cbd5e1; }
+</style>
+</head>
+<body>
+<div id="gate" class="gate card">
+  <h1>Adatech Admin</h1>
+  <p class="muted">Enter your admin token.</p>
+  <input id="token" type="password" placeholder="ADMIN_TOKEN" style="width:100%">
+  <br><br><button onclick="login()">Open admin</button>
+  <p id="gateErr" style="color:#f87171"></p>
+</div>
+
+<div id="app" class="wrap" style="display:none">
+  <h1>Adatech — Admin <button class="ghost" style="float:right" onclick="logout()">Sign out</button></h1>
+  <p class="muted"><span id="devCount">0</span> active device(s) across all keys.</p>
+
+  <div class="card">
+    <h2>Generate keys</h2>
+    <div class="row">
+      <select id="genPlan"></select>
+      <input id="genCount" type="number" value="1" min="1" max="200" style="width:80px">
+      <input id="genNote" placeholder="note (optional)" style="width:180px">
+      <button onclick="generate()">Generate</button>
+    </div>
+    <pre id="genOut" class="muted" style="white-space:pre-wrap"></pre>
+  </div>
+
+  <div class="card">
+    <h2>Plans</h2>
+    <div id="plansBox"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="ghost" onclick="addPlanRow()">+ Add plan</button>
+      <span class="muted">duration_days 0 = lifetime · max_devices = seats per key</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Recent keys</h2>
+    <table><thead><tr><th>Key</th><th>Plan</th><th>Status</th><th>Devices</th><th>Expires</th><th>Buyer</th><th></th></tr></thead>
+      <tbody id="keysBody"></tbody></table>
+  </div>
+</div>
+
+<script>
+  var API = "<?= webAppUrl ?>";
+  var TOKEN = localStorage.getItem('adatech_admin_token') || '';
+  var STATE = { plans: [], keys: [] };
+
+  function call(op, extra) {
+    var body = Object.assign({ action: 'admin', op: op, token: TOKEN }, extra || {});
+    return fetch(API, { method: 'POST', body: JSON.stringify(body) }).then(function (r) { return r.json(); });
+  }
+
+  function login() {
+    TOKEN = document.getElementById('token').value.trim();
+    call('overview').then(function (d) {
+      if (!d.ok) { document.getElementById('gateErr').textContent = d.error || 'Wrong token.'; return; }
+      localStorage.setItem('adatech_admin_token', TOKEN);
+      show(d);
+    }).catch(function () { document.getElementById('gateErr').textContent = 'Could not reach server.'; });
+  }
+  function logout() { localStorage.removeItem('adatech_admin_token'); location.reload(); }
+
+  function show(d) {
+    document.getElementById('gate').style.display = 'none';
+    document.getElementById('app').style.display = 'block';
+    STATE.plans = d.plans || []; STATE.keys = d.keys || [];
+    document.getElementById('devCount').textContent = d.devices || 0;
+    renderPlans(); renderKeys(); renderGenPlans();
+  }
+  function refresh() { call('overview').then(function (d) { if (d.ok) show(d); }); }
+
+  function renderGenPlans() {
+    document.getElementById('genPlan').innerHTML = STATE.plans.map(function (p) {
+      return '<option value="' + esc(p.plan_id) + '">' + esc(p.display_name || p.plan_id) + '</option>';
+    }).join('');
+  }
+
+  function renderPlans() {
+    document.getElementById('plansBox').innerHTML = STATE.plans.map(function (p, i) { return planRow(p, i); }).join('');
+  }
+  function planRow(p, i) {
+    return '<div class="row" style="margin:6px 0" data-i="' + i + '">' +
+      f('plan_id', p.plan_id, 110) + f('display_name', p.display_name, 150) +
+      numf('duration_days', p.duration_days, 90) + numf('max_devices', p.max_devices, 80) +
+      f('price', p.price, 70) + f('payment_link', p.payment_link, 160) +
+      '<label class="muted"><input type="checkbox" ' + (String(p.active).toUpperCase() !== 'FALSE' ? 'checked' : '') + ' data-k="active"> active</label>' +
+      '<button onclick="savePlan(' + i + ')">Save</button></div>';
+  }
+  function f(k, v, w) { return '<input data-k="' + k + '" value="' + esc(v == null ? '' : v) + '" placeholder="' + k + '" style="width:' + w + 'px">'; }
+  function numf(k, v, w) { return '<input type="number" data-k="' + k + '" value="' + (Number(v) || 0) + '" title="' + k + '" style="width:' + w + 'px">'; }
+
+  function addPlanRow() { STATE.plans.push({ plan_id: '', display_name: '', duration_days: 30, max_devices: 1, price: '', payment_link: '', active: true }); renderPlans(); }
+
+  function savePlan(i) {
+    var box = document.querySelector('[data-i="' + i + '"]');
+    var plan = {};
+    box.querySelectorAll('[data-k]').forEach(function (el) {
+      plan[el.getAttribute('data-k')] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+    call('save_plan', { plan: plan }).then(function (d) { if (d.ok) refresh(); else alert(d.error || 'Save failed'); });
+  }
+
+  function generate() {
+    call('generate', {
+      plan: document.getElementById('genPlan').value,
+      count: document.getElementById('genCount').value,
+      note: document.getElementById('genNote').value
+    }).then(function (d) {
+      if (!d.ok) { alert(d.error || 'Failed'); return; }
+      document.getElementById('genOut').textContent = d.keys.join('\n');
+      refresh();
+    });
+  }
+
+  function renderKeys() {
+    document.getElementById('keysBody').innerHTML = STATE.keys.map(function (k) {
+      var status = String(k.status || 'unused').toLowerCase();
+      var exp = Number(k.expires) ? new Date(Number(k.expires) * 1000).toISOString().slice(0, 10) : (status === 'unused' ? '—' : 'lifetime');
+      return '<tr><td><code>' + esc(k.key) + '</code></td><td>' + esc(k.plan_id) + '</td>' +
+        '<td><span class="pill ' + status + '">' + status + '</span></td>' +
+        '<td>' + esc(k.device_name || '') + '</td><td>' + exp + '</td><td>' + esc(k.buyer_email || '') + '</td>' +
+        '<td class="row">' +
+        (status === 'revoked'
+          ? '<button class="ghost" onclick="act(\'unrevoke\',\'' + k.key + '\')">Un-revoke</button>'
+          : '<button class="danger" onclick="act(\'revoke\',\'' + k.key + '\')">Revoke</button>') +
+        '<button class="ghost" onclick="act(\'reset_devices\',\'' + k.key + '\')">Reset devices</button>' +
+        '<button class="ghost" onclick="extend(\'' + k.key + '\')">+30d</button>' +
+        '</td></tr>';
+    }).join('');
+  }
+
+  function act(op, key) { call(op, { key: key }).then(function (d) { if (d.ok) refresh(); else alert(d.error || 'Failed'); }); }
+  function extend(key) { call('extend', { key: key, days: 30 }).then(function (d) { if (d.ok) refresh(); else alert(d.error || 'Failed'); }); }
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+
+  if (TOKEN) { call('overview').then(function (d) { if (d.ok) show(d); }); }
+</script>
+</body>
+</html>

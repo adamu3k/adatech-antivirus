@@ -1,0 +1,15 @@
+[package]
+name = "adatech-setup"
+version = "1.2.0"
+edition = "2021"
+description = "Single-file installer for Adatech Antivirus"
+
+[[bin]]
+name = "AdatechSetup"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
