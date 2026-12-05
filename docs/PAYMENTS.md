@@ -5,7 +5,8 @@ email** the moment payment is confirmed. Three methods are wired in:
 
 | Method | Covers | Fee | Hosting |
 |---|---|---|---|
-| **Flutterwave** (primary) | Cards, **mobile money**, bank, USSD | ~1.5% local (no monthly/platform fee) | Flutterwave hosted checkout |
+| **Paystack** (primary) | Cards, **mobile money**, bank, USSD | ~1.5% local (no monthly/platform fee) | Paystack hosted popup |
+| **Flutterwave** (alternative) | Cards, **mobile money**, bank, USSD | ~1.4% local (no monthly/platform fee) | Flutterwave hosted checkout |
 | **BTCPay Server** | Bitcoin / Lightning (crypto) | **0%** (only blockchain network fees) | **Self-hosted** by you |
 | Lemon Squeezy / Gumroad | Cards (global) | ~5–10% | Their platform |
 
@@ -30,7 +31,45 @@ secrets, so nothing can fire by accident.
 
 ---
 
-## PART A — Flutterwave (cards + mobile money)
+## PART A — Paystack (cards + mobile money)  ← your choice
+
+### 1. Create your Paystack account
+Sign up at **https://paystack.com**, complete business verification, and add your settlement bank account.
+In **Settings → API Keys & Webhooks**, copy your **Public Key** (`pk_live_…`) and **Secret Key** (`sk_live_…`).
+
+### 2. Add the keys to the Cloudflare Worker
+Dashboard → Workers & Pages → **adatech-store** → **Settings → Variables and Secrets → + Add**:
+
+| Name | Type | Value |
+|---|---|---|
+| `PAYSTACK_PUBLIC_KEY` | Text (plain) | your Paystack **public** key (safe to expose) |
+| `PAYSTACK_SECRET_KEY` | **Secret** (encrypted) | your Paystack **secret** key |
+| `PAYSTACK_CURRENCY` | Text | `NGN`, `GHS`, `USD`, `ZAR`, or `KES` |
+| `ISSUE_SECRET` | **Secret** (encrypted) | the `ISSUE_SECRET` value from `backend/keys/secrets.txt` |
+
+Then **Deploy**. The moment `PAYSTACK_PUBLIC_KEY` is set, the store's **Buy now** button opens the Paystack
+popup (card, mobile money, bank, USSD) — no code change needed.
+
+### 3. Point the webhook at your backend
+In Paystack → **Settings → API Keys & Webhooks → Webhook URL**:
+- `https://antivirus.adamun8n.online/webhook/paystack`
+- (No separate secret to set — Paystack signs each webhook with your secret key automatically, and the
+  backend verifies that signature.)
+
+### 4. Currency & amounts
+The store sends the amount in the smallest unit automatically (kobo/pesewas/cents). Just set
+`PAYSTACK_CURRENCY` and your **plan prices** (admin → Plans → price) to the same currency. For mobile money,
+use `NGN` (Nigeria) or `GHS` (Ghana) and price accordingly.
+
+### 5. Test
+Use your **test** keys first (`pk_test_…`, `sk_test_…`) and Paystack's test cards/MoMo. A key should land in
+the buyer's inbox and appear in **admin → Keys** with note `paystack <reference>`. Then switch to live keys.
+
+---
+
+## PART B — Flutterwave (alternative to Paystack)
+
+> Only needed if you want Flutterwave *as well as* or *instead of* Paystack. If you only use Paystack, skip this.
 
 ### 1. Create your Flutterwave account
 Sign up at **https://flutterwave.com**, complete business verification, and add your payout bank/MoMo
@@ -70,7 +109,7 @@ to live keys.
 
 ---
 
-## PART B — BTCPay Server (self-hosted crypto, 0% fee)
+## PART C — BTCPay Server (self-hosted crypto, 0% fee)
 
 BTCPay is **your own** payment server — no company in the middle, funds go straight to your wallet.
 

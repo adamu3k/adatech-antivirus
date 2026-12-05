@@ -26,6 +26,8 @@ export default {
     // Public (non-secret) front-end config: which pay methods are enabled.
     if (method === "GET" && path === "/config.json") {
       return json200({
+        paystackPublicKey: (env && env.PAYSTACK_PUBLIC_KEY) || "",
+        paystackCurrency: (env && env.PAYSTACK_CURRENCY) || "NGN",
         flwPublicKey: (env && env.FLW_PUBLIC_KEY) || "",
         flwCurrency: (env && env.FLW_CURRENCY) || "USD",
         btcpay: !!(env && env.BTCPAY_URL),
@@ -33,6 +35,7 @@ export default {
     }
     // Sales webhooks / crypto invoice creation.
     if (method === "POST" && path === "/webhook/lemonsqueezy") return handleLemonWebhook(request, env);
+    if (method === "POST" && path === "/webhook/paystack") return handlePaystackWebhook(request, env);
     if (method === "POST" && path === "/webhook/flutterwave") return handleFlutterwaveWebhook(request, env);
     if (method === "POST" && path === "/pay/btcpay") return handleBtcpayCreate(request, env);
     if (method === "POST" && path === "/webhook/btcpay") return handleBtcpayWebhook(request, env);
@@ -113,12 +116,12 @@ function inferPlan(attrs) {
   return "";
 }
 
-/** Verify a hex HMAC-SHA256 signature over the raw body, constant-time. */
-async function verifyHmacSha256Hex(raw, sigHex, secret) {
+/** Verify a hex HMAC signature over the raw body, constant-time. algo: "SHA-256" | "SHA-512". */
+async function verifyHmacHex(raw, sigHex, secret, algo) {
   try {
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey(
-      "raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+      "raw", enc.encode(secret), { name: "HMAC", hash: algo || "SHA-256" }, false, ["sign"]
     );
     const mac = await crypto.subtle.sign("HMAC", key, enc.encode(raw));
     const hex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -126,6 +129,11 @@ async function verifyHmacSha256Hex(raw, sigHex, secret) {
   } catch (e) {
     return false;
   }
+}
+
+/** Verify a hex HMAC-SHA256 signature over the raw body, constant-time. */
+async function verifyHmacSha256Hex(raw, sigHex, secret) {
+  return verifyHmacHex(raw, sigHex, secret, "SHA-256");
 }
 
 function timingSafeEqualHex(a, b) {
@@ -175,6 +183,64 @@ function json200(obj) {
     status: 200,
     headers: Object.assign({ "content-type": "application/json" }, corsHeaders()),
   });
+}
+
+/* ====================  PAYSTACK WEBHOOK  ====================
+ * Worker Secret:    PAYSTACK_SECRET_KEY, ISSUE_SECRET
+ * Worker Variables: PAYSTACK_PUBLIC_KEY (public, injected into the store),
+ *                   PAYSTACK_CURRENCY (NGN / GHS / USD / ZAR / KES ...)
+ * Paystack dashboard → Settings → API Keys & Webhooks → Webhook URL:
+ *   https://antivirus.adamun8n.online/webhook/paystack
+ * Paystack signs the body with HMAC-SHA512 using your SECRET key (x-paystack-signature).
+ * The store sends metadata.plan so we know which key to issue.
+ */
+async function handlePaystackWebhook(request, env) {
+  if (!env || !env.PAYSTACK_SECRET_KEY || !env.ISSUE_SECRET) {
+    return new Response("not configured", { status: 503 });
+  }
+  const raw = await request.text();
+  const sig = request.headers.get("x-paystack-signature") || "";
+  const ok = await verifyHmacHex(raw, sig, env.PAYSTACK_SECRET_KEY, "SHA-512");
+  if (!ok) return new Response("invalid signature", { status: 401 });
+
+  let body;
+  try { body = JSON.parse(raw); } catch (e) { return new Response("bad json", { status: 400 }); }
+  if (body.event !== "charge.success") return new Response("ignored (" + body.event + ")", { status: 200 });
+
+  const data = body.data || {};
+  if (String(data.status || "").toLowerCase() !== "success") {
+    return new Response("ignored (status " + data.status + ")", { status: 200 });
+  }
+  // Re-verify server-side with Paystack so a spoofed body can't mint a key.
+  let v = data;
+  try {
+    const vr = await fetch(
+      "https://api.paystack.co/transaction/verify/" + encodeURIComponent(data.reference),
+      { headers: { Authorization: "Bearer " + env.PAYSTACK_SECRET_KEY } }
+    );
+    const vj = await vr.json();
+    if (vj && vj.status === true && vj.data && String(vj.data.status).toLowerCase() === "success") {
+      v = vj.data;
+    } else {
+      return new Response("verify failed", { status: 200 });
+    }
+  } catch (e) {
+    return new Response("verify error", { status: 200 });
+  }
+
+  const meta = v.metadata || data.metadata || {};
+  const plan = String(meta.plan || "").trim();
+  const email = String((v.customer && v.customer.email) || "").trim();
+  const orderRef = "paystack " + (v.reference || data.reference);
+  if (!plan) return new Response("no plan mapping", { status: 200 });
+
+  const resp = await fetch(TARGET, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    redirect: "follow",
+    body: JSON.stringify({ action: "issue", secret: env.ISSUE_SECRET, plan, email, order_ref: orderRef }),
+  });
+  return new Response(await resp.text(), { status: 200, headers: { "content-type": "application/json" } });
 }
 
 /* ====================  FLUTTERWAVE WEBHOOK  ====================
@@ -466,6 +532,7 @@ const STORE_HTML = `<!DOCTYPE html>
   .modal .methods .btn{margin-top:10px}
 </style>
 <script src="https://checkout.flutterwave.com/v3.js"></script>
+<script src="https://js.paystack.co/v1/inline.js"></script>
 </head>
 <body>
 
@@ -581,10 +648,10 @@ const STORE_HTML = `<!DOCTYPE html>
 
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];});}
   var CHECK='<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>';
-  var CFG={flwPublicKey:'',flwCurrency:'USD',btcpay:false};
+  var CFG={paystackPublicKey:'',paystackCurrency:'NGN',flwPublicKey:'',flwCurrency:'USD',btcpay:false};
   var PLANS=[];
   function planById(id){for(var i=0;i<PLANS.length;i++){if(String(PLANS[i].plan_id)===String(id))return PLANS[i];}return null;}
-  function hasPay(){return !!(CFG.flwPublicKey||CFG.btcpay);}
+  function hasPay(){return !!(CFG.paystackPublicKey||CFG.flwPublicKey||CFG.btcpay);}
 
   function render(plans){
     PLANS=plans||[];
@@ -622,7 +689,7 @@ const STORE_HTML = `<!DOCTYPE html>
     }).catch(function(){document.getElementById('plans').textContent='Could not load plans.';});
   }
   fetch('/config.json').then(function(r){return r.json();}).then(function(c){
-    if(c){CFG.flwPublicKey=c.flwPublicKey||'';CFG.flwCurrency=c.flwCurrency||'USD';CFG.btcpay=!!c.btcpay;}
+    if(c){CFG.paystackPublicKey=c.paystackPublicKey||'';CFG.paystackCurrency=c.paystackCurrency||'NGN';CFG.flwPublicKey=c.flwPublicKey||'';CFG.flwCurrency=c.flwCurrency||'USD';CFG.btcpay=!!c.btcpay;}
   }).catch(function(){}).then(loadPlans);
 
   /* ---- checkout modal ---- */
@@ -632,9 +699,12 @@ const STORE_HTML = `<!DOCTYPE html>
     document.getElementById('mEmail').value='';
     var msg=document.getElementById('mMsg'); msg.textContent=''; msg.style.color='';
     var box=document.getElementById('mMethods'); var h='';
-    if(CFG.flwPublicKey){h+='<button class="btn" style="width:100%" id="mCard">Pay with card / mobile money</button>';}
+    var both=(CFG.paystackPublicKey&&CFG.flwPublicKey);
+    if(CFG.paystackPublicKey){h+='<button class="btn" style="width:100%" id="mPaystack">Pay with card / mobile money'+(both?' (Paystack)':'')+'</button>';}
+    if(CFG.flwPublicKey){h+='<button class="btn'+(CFG.paystackPublicKey?' ghost':'')+'" style="width:100%" id="mCard">Pay with card / mobile money'+(both?' (Flutterwave)':'')+'</button>';}
     if(CFG.btcpay){h+='<button class="btn ghost" style="width:100%" id="mCrypto">Pay with crypto (Bitcoin)</button>';}
     box.innerHTML=h;
+    if(CFG.paystackPublicKey){document.getElementById('mPaystack').addEventListener('click',function(){payPaystack(p);});}
     if(CFG.flwPublicKey){document.getElementById('mCard').addEventListener('click',function(){payFlutterwave(p);});}
     if(CFG.btcpay){document.getElementById('mCrypto').addEventListener('click',function(){payBtcpay(p);});}
     document.getElementById('mBackdrop').style.display='flex';
@@ -652,6 +722,20 @@ const STORE_HTML = `<!DOCTYPE html>
     return e;
   }
   function amountNumber(p){var n=Number(p.price);return isNaN(n)?0:n;}
+
+  function payPaystack(p){
+    var email=getEmail(); if(!email)return;
+    if(typeof PaystackPop==='undefined'){document.getElementById('mMsg').textContent='Payment library did not load. Refresh and try again.';return;}
+    var ref='ADA-'+Date.now()+'-'+Math.floor(Math.random()*1000000);
+    var handler=PaystackPop.setup({
+      key:CFG.paystackPublicKey, email:email,
+      amount:Math.round(amountNumber(p)*100), currency:CFG.paystackCurrency||'NGN', ref:ref,
+      metadata:{plan:p.plan_id, custom_fields:[{display_name:'Plan',variable_name:'plan',value:p.plan_id}]},
+      callback:function(){var m=document.getElementById('mMsg');m.style.color='#4ade80';m.textContent='Payment received. Your licence key is on its way to '+email+'.';},
+      onClose:function(){}
+    });
+    handler.openIframe();
+  }
 
   function payFlutterwave(p){
     var email=getEmail(); if(!email)return;
