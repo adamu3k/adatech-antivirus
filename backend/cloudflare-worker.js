@@ -12,6 +12,11 @@
 const TARGET =
   "https://script.google.com/macros/s/AKfycbyIaVcEKc-iEt79pD8HYAcXwfd5B4We2ajwQObpdekpzoIlRI09NzBqq6LfvCJmVPIt-w/exec";
 
+// Where new users download the installer, and where in-app updates come from.
+const DOWNLOAD_URL =
+  "https://github.com/adamu3k/adatech-antivirus/releases/latest/download/AdatechSetup.exe";
+const RELEASES_URL = "https://github.com/adamu3k/adatech-antivirus/releases/latest";
+
 export default {
   async fetch(request) {
     const url = new URL(request.url);
@@ -20,6 +25,10 @@ export default {
     // Pages (plain GET, no ?data=) are rendered by the Worker.
     if (method === "GET" && !url.searchParams.has("data")) {
       if (url.searchParams.get("page") === "admin") return htmlResponse(ADMIN_HTML);
+      // Convenience: /download redirects straight to the latest installer.
+      if (url.pathname.replace(/\/+$/, "") === "/download") {
+        return Response.redirect(DOWNLOAD_URL, 302);
+      }
       return htmlResponse(STORE_HTML);
     }
     // Everything else is the API → Apps Script.
@@ -68,66 +77,251 @@ const STORE_HTML = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Adatech Antivirus</title>
+<title>Adatech Antivirus — Modern protection for Windows</title>
+<meta name="description" content="Fast, modern malware protection for Windows. Real-time defense, ransomware shield, phishing protection, and one-click updates.">
 <style>
-  :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --txt:#e2e8f0; --muted:#94a3b8; --accent:#2563eb; --good:#16a34a; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--txt); }
-  header { text-align:center; padding:64px 20px 24px; }
-  .shield { font-size:54px; }
-  h1 { margin:8px 0 4px; font-size:34px; }
-  .sub { color:var(--muted); font-size:17px; max-width:560px; margin:0 auto; }
-  .plans { display:flex; flex-wrap:wrap; gap:20px; justify-content:center; padding:32px 20px 48px; }
-  .plan { background:var(--card); border:1px solid var(--line); border-radius:16px; width:280px; padding:28px; display:flex; flex-direction:column; }
-  .plan.featured { border-color:var(--accent); box-shadow:0 0 0 2px rgba(37,99,235,.35); }
-  .plan h2 { margin:0 0 6px; font-size:20px; }
-  .price { font-size:32px; font-weight:700; margin:10px 0; }
-  ul { list-style:none; padding:0; margin:14px 0; flex:1; }
-  li { padding:6px 0; color:var(--muted); font-size:14px; }
-  li::before { content:"\\2713 "; color:var(--good); font-weight:700; }
-  .btn { display:block; text-align:center; background:var(--accent); color:#fff; text-decoration:none; padding:12px; border-radius:10px; font-weight:600; border:none; cursor:pointer; font-size:15px; }
-  .btn:hover { filter:brightness(1.1); }
-  .redeem { max-width:520px; margin:0 auto 60px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:24px; text-align:center; }
-  .redeem input { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0b1220; color:var(--txt); font-size:16px; text-align:center; letter-spacing:1px; margin:12px 0; }
-  .result { margin-top:12px; font-size:14px; min-height:18px; }
-  footer { text-align:center; color:var(--muted); font-size:13px; padding:24px; }
+  :root{
+    --bg:#070b16; --bg2:#0b1324; --card:#111b31; --card2:#0e1830;
+    --line:#223150; --txt:#eaf1ff; --muted:#93a3c0; --accent:#3b82f6;
+    --accent2:#22d3ee; --good:#22c55e; --warn:#f59e0b; --radius:18px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--txt);line-height:1.55;-webkit-font-smoothing:antialiased}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+  .btn{display:inline-flex;align-items:center;gap:8px;justify-content:center;background:linear-gradient(135deg,var(--accent),#2563eb);color:#fff;padding:13px 22px;border-radius:12px;font-weight:650;border:none;cursor:pointer;font-size:15px;transition:transform .12s ease,box-shadow .12s ease;box-shadow:0 8px 24px rgba(37,99,235,.35)}
+  .btn:hover{transform:translateY(-2px);box-shadow:0 12px 30px rgba(37,99,235,.5)}
+  .btn.ghost{background:transparent;border:1px solid var(--line);box-shadow:none;color:var(--txt)}
+  .btn.ghost:hover{border-color:var(--accent);background:rgba(59,130,246,.08)}
+  .pill{display:inline-block;padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:600;background:rgba(34,211,238,.12);color:var(--accent2);border:1px solid rgba(34,211,238,.25)}
+
+  /* nav */
+  nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(12px);background:rgba(7,11,22,.72);border-bottom:1px solid var(--line)}
+  nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:750;font-size:18px}
+  .brand .logo{width:30px;height:30px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:9px;font-size:17px}
+  .navlinks{display:flex;align-items:center;gap:26px;font-size:14.5px;color:var(--muted)}
+  .navlinks a:hover{color:var(--txt)}
+  .navlinks .btn{padding:9px 16px;font-size:14px}
+  @media(max-width:720px){.navlinks a.nl{display:none}}
+
+  /* hero */
+  .hero{position:relative;overflow:hidden;padding:84px 0 72px;text-align:center}
+  .hero::before{content:"";position:absolute;inset:0;background:
+    radial-gradient(60% 55% at 50% 0%,rgba(59,130,246,.22),transparent 70%),
+    radial-gradient(40% 40% at 80% 20%,rgba(34,211,238,.14),transparent 70%);
+    pointer-events:none}
+  .hero h1{position:relative;font-size:clamp(34px,6vw,58px);line-height:1.08;margin:18px auto 14px;max-width:820px;letter-spacing:-1px}
+  .hero h1 .grad{background:linear-gradient(120deg,var(--accent2),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p.lead{position:relative;color:var(--muted);font-size:clamp(16px,2.2vw,20px);max-width:620px;margin:0 auto 30px}
+  .cta{position:relative;display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+  .meta{position:relative;margin-top:20px;color:var(--muted);font-size:13.5px;display:flex;gap:18px;justify-content:center;flex-wrap:wrap}
+  .meta span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--good);box-shadow:0 0 10px var(--good)}
+
+  /* shield mock */
+  .shieldwrap{position:relative;margin:48px auto 0;max-width:420px}
+  .shieldcard{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:22px;padding:26px;text-align:left;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+  .shieldcard .top{display:flex;align-items:center;gap:14px}
+  .bigshield{width:58px;height:58px;display:grid;place-items:center;background:linear-gradient(135deg,var(--good),#15803d);border-radius:16px;font-size:30px;box-shadow:0 0 30px rgba(34,197,94,.45)}
+  .shieldcard h3{margin:0;font-size:19px}
+  .shieldcard .st{color:var(--good);font-size:13.5px;font-weight:600}
+  .srow{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+  .srow b{color:var(--txt);font-weight:600}
+  .on{color:var(--good);font-weight:600}
+
+  /* sections */
+  section{padding:64px 0}
+  .eyebrow{text-align:center;color:var(--accent2);font-weight:700;letter-spacing:1.5px;font-size:12.5px;text-transform:uppercase}
+  h2.sec{text-align:center;font-size:clamp(26px,4vw,38px);margin:10px auto 8px;letter-spacing:-.5px}
+  .sub{text-align:center;color:var(--muted);max-width:620px;margin:0 auto 42px;font-size:16px}
+
+  /* features */
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:600px){.grid{grid-template-columns:1fr}}
+  .feat{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:var(--radius);padding:24px;transition:transform .15s ease,border-color .15s ease}
+  .feat:hover{transform:translateY(-4px);border-color:var(--accent)}
+  .feat .ic{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;background:rgba(59,130,246,.14);margin-bottom:14px}
+  .feat .ic svg{width:24px;height:24px;stroke:var(--accent2);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .feat h3{margin:0 0 6px;font-size:17px}
+  .feat p{margin:0;color:var(--muted);font-size:14px}
+
+  /* pricing */
+  #pricing{background:linear-gradient(180deg,transparent,rgba(59,130,246,.04))}
+  .plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px;max-width:1000px;margin:0 auto;align-items:stretch}
+  .plan{position:relative;background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:var(--radius);padding:28px 24px;display:flex;flex-direction:column}
+  .plan.featured{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 20px 50px rgba(37,99,235,.25)}
+  .plan .tag{position:absolute;top:-12px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,var(--accent),var(--accent2));color:#02101f;font-weight:700;font-size:11.5px;padding:4px 12px;border-radius:999px;letter-spacing:.5px}
+  .plan h3{margin:0 0 4px;font-size:19px}
+  .plan .price{font-size:38px;font-weight:800;margin:8px 0 2px;letter-spacing:-1px}
+  .plan .price small{font-size:14px;color:var(--muted);font-weight:500}
+  .plan .per{color:var(--muted);font-size:13px;margin-bottom:14px}
+  .plan ul{list-style:none;padding:0;margin:8px 0 20px;flex:1}
+  .plan li{padding:7px 0;color:var(--muted);font-size:14px;display:flex;gap:9px;align-items:flex-start}
+  .plan li svg{width:17px;height:17px;flex:none;margin-top:2px;stroke:var(--good);fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+  .plan .soon{display:block;text-align:center;color:var(--muted);font-size:13px;border:1px dashed var(--line);border-radius:12px;padding:12px}
+
+  /* download band */
+  .band{background:linear-gradient(135deg,rgba(59,130,246,.16),rgba(34,211,238,.1));border:1px solid var(--line);border-radius:26px;padding:48px 28px;text-align:center;margin:0 auto;max-width:900px}
+  .band h2{font-size:clamp(24px,3.5vw,34px);margin:0 0 10px}
+  .band p{color:var(--muted);max-width:520px;margin:0 auto 24px}
+  .steps{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:28px;color:var(--muted);font-size:13.5px}
+  .steps div{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:12px 16px;max-width:240px}
+  .steps b{color:var(--txt)}
+
+  /* redeem */
+  .redeem{max-width:540px;margin:0 auto;background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:var(--radius);padding:30px;text-align:center}
+  .redeem h3{margin:0 0 6px;font-size:20px}
+  .redeem p{color:var(--muted);font-size:14px;margin:0 0 14px}
+  .redeem input{width:100%;padding:13px;border-radius:12px;border:1px solid var(--line);background:#060c18;color:var(--txt);font-size:16px;text-align:center;letter-spacing:2px;margin-bottom:12px;text-transform:uppercase}
+  .redeem input:focus{outline:none;border-color:var(--accent)}
+  .result{margin-top:14px;font-size:14px;min-height:18px;font-weight:500}
+
+  /* faq */
+  .faq{max-width:760px;margin:0 auto}
+  details{border:1px solid var(--line);border-radius:12px;padding:4px 18px;margin-bottom:12px;background:var(--card2)}
+  details summary{cursor:pointer;padding:14px 0;font-weight:600;list-style:none;display:flex;justify-content:space-between;align-items:center}
+  details summary::-webkit-details-marker{display:none}
+  details summary::after{content:"+";color:var(--accent2);font-size:22px;font-weight:400}
+  details[open] summary::after{content:"\\2212"}
+  details p{color:var(--muted);font-size:14.5px;margin:0 0 16px}
+
+  footer{border-top:1px solid var(--line);padding:30px 0;color:var(--muted);font-size:13px}
+  footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
 </style>
 </head>
 <body>
-  <header>
-    <div class="shield">&#128737;&#65039;</div>
-    <h1>Adatech Antivirus</h1>
-    <p class="sub">Fast, modern malware protection with real-time defense and a ransomware shield. Buy a key, activate, and you're protected.</p>
-  </header>
 
-  <div class="plans" id="plans">Loading plans&hellip;</div>
+<nav><div class="wrap">
+  <a class="brand" href="#top"><span class="logo">&#128737;</span> Adatech</a>
+  <div class="navlinks">
+    <a class="nl" href="#features">Features</a>
+    <a class="nl" href="#pricing">Pricing</a>
+    <a class="nl" href="#faq">FAQ</a>
+    <a class="btn" id="navdl">Download</a>
+  </div>
+</div></nav>
 
-  <div class="redeem">
-    <h2>Already have a key?</h2>
-    <p class="sub">Open the Adatech app, go to <b>Activate</b> and paste your key. You can check a key's status here:</p>
-    <input id="key" placeholder="ADA-XXXX-XXXX-XXXX-XXXX" maxlength="23" autocomplete="off">
-    <button class="btn" onclick="checkKey()">Check status</button>
-    <div class="result" id="result"></div>
+<a id="top"></a>
+<header class="hero"><div class="wrap">
+  <span class="pill">&#9889; Lightweight &middot; Real-time &middot; Made with Rust</span>
+  <h1>Modern protection<br>that keeps your PC <span class="grad">safe & fast</span></h1>
+  <p class="lead">Adatech Antivirus guards Windows in real time — blocking malware, ransomware, and phishing without slowing you down. Install in seconds, protected for good.</p>
+  <div class="cta">
+    <a class="btn" id="herodl">&#11015; Download for Windows</a>
+    <a class="btn ghost" href="#pricing">See plans &amp; pricing</a>
+  </div>
+  <div class="meta">
+    <span><span class="dot"></span> Free 14-day trial</span>
+    <span><span class="dot"></span> Windows 10 &amp; 11</span>
+    <span><span class="dot"></span> One-click updates</span>
   </div>
 
-  <footer>&copy; Adatech &bull; Protected by signed, device-locked licenses</footer>
+  <div class="shieldwrap"><div class="shieldcard">
+    <div class="top">
+      <div class="bigshield">&#128737;</div>
+      <div><h3>You are protected</h3><div class="st">All systems active</div></div>
+    </div>
+    <div class="srow"><span><b>Real-time protection</b></span><span class="on">On</span></div>
+    <div class="srow"><span><b>Ransomware shield</b></span><span class="on">On</span></div>
+    <div class="srow"><span><b>Threat database</b></span><span>Up to date</span></div>
+  </div></div>
+</div></header>
+
+<section id="features"><div class="wrap">
+  <div class="eyebrow">Protection</div>
+  <h2 class="sec">Everything you need, built in</h2>
+  <p class="sub">A complete security toolkit — not a stripped-down free app. Every layer works together to stop threats before they reach your files.</p>
+  <div class="grid">
+    <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-4z"/></svg></div><h3>Real-time protection</h3><p>Scans files the moment they're created, downloaded, or opened — threats are caught instantly.</p></div>
+    <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Ransomware shield</h3><p>Behavior monitoring spots mass-encryption attacks and stops them before your documents are lost.</p></div>
+    <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg></div><h3>Smart heuristics</h3><p>Detects brand-new and disguised malware by how it behaves — not just by known signatures.</p></div>
+    <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 010 18M12 3a15 15 0 000 18"/></svg></div><h3>Phishing &amp; web protection</h3><p>Flags malicious and phishing sites so you don't hand your passwords to scammers.</p></div>
+    <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h8"/></svg></div><h3>Quarantine &amp; restore</h3><p>Threats are safely isolated, and anything flagged by mistake can be restored in one click.</p></div>
+    <div class="feat"><div class="ic"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7z"/></svg></div><h3>Fast &amp; lightweight</h3><p>Written in Rust for speed and a tiny footprint — protection that won't bog your PC down.</p></div>
+  </div>
+</div></section>
+
+<section id="pricing"><div class="wrap">
+  <div class="eyebrow">Pricing</div>
+  <h2 class="sec">Simple plans, one device each</h2>
+  <p class="sub">Every license is signed and locked to one PC. Start free, upgrade any time. Pick a plan below.</p>
+  <div class="plans" id="plans">Loading plans&hellip;</div>
+</div></section>
+
+<section id="download"><div class="wrap">
+  <div class="band">
+    <h2>Get Adatech on your PC</h2>
+    <p>Download the installer, run it, and open the app. Paste your license key to activate — or start your free trial.</p>
+    <a class="btn" id="banddl" style="font-size:16px;padding:15px 26px">&#11015; Download for Windows</a>
+    <div class="steps">
+      <div><b>1. Download &amp; install</b><br>Run AdatechSetup.exe — no admin needed.</div>
+      <div><b>2. Activate</b><br>Open the app &rarr; Licensing &rarr; paste your key.</div>
+      <div><b>3. Stay updated</b><br>The app updates itself with one click.</div>
+    </div>
+  </div>
+</div></section>
+
+<section id="redeem"><div class="wrap">
+  <div class="redeem">
+    <h3>Already have a key?</h3>
+    <p>Activate inside the app (Licensing &rarr; paste key). You can check a key's status here:</p>
+    <input id="key" placeholder="ADA-XXXX-XXXX-XXXX-XXXX" maxlength="23" autocomplete="off">
+    <button class="btn" style="width:100%" onclick="checkKey()">Check status</button>
+    <div class="result" id="result"></div>
+  </div>
+</div></section>
+
+<section id="faq" style="padding-top:20px"><div class="wrap">
+  <div class="eyebrow">Questions</div>
+  <h2 class="sec">Frequently asked</h2>
+  <div class="faq" style="margin-top:34px">
+    <details><summary>Which Windows versions are supported?</summary><p>Adatech runs on Windows 10 and Windows 11 (64-bit). The installer sets everything up in your user profile — no administrator account required.</p></details>
+    <details><summary>How many PCs can one key protect?</summary><p>Each key is locked to a single device the first time it's activated. Need it on a new PC? The seller can reset the device from the admin panel and you re-activate.</p></details>
+    <details><summary>How do updates work?</summary><p>Click "Update now" inside the app and it downloads and installs the latest version automatically — no reinstalling. Threat definitions refresh on their own in the background.</p></details>
+    <details><summary>What happens when my plan expires?</summary><p>Monthly and yearly plans prompt you to renew when they run out. Lifetime keys never expire. A 7-day offline grace period means short internet outages won't lock you out.</p></details>
+    <details><summary>Is my license safe to buy?</summary><p>Every license is cryptographically signed, so keys can't be forged, and each is tied to your device. Your payment is handled by the checkout provider — Adatech never sees your card details.</p></details>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <span>&copy; Adatech &bull; Signed, device-locked protection for Windows</span>
+  <span><a href="#features">Features</a> &nbsp;&middot;&nbsp; <a href="#pricing">Pricing</a> &nbsp;&middot;&nbsp; <a id="footdl" href="#download">Download</a></span>
+</div></footer>
 
 <script>
+  var DL=${JSON.stringify(DOWNLOAD_URL)};
+  ["navdl","herodl","banddl"].forEach(function(id){var e=document.getElementById(id);if(e)e.setAttribute('href',DL);});
+
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];});}
+  var CHECK='<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>';
+
   function render(plans){
     var el=document.getElementById('plans');
     if(!plans||!plans.length){el.textContent='No plans available yet.';return;}
+    var feat=plans.length>2?2:plans.length-1;
     el.innerHTML=plans.map(function(p,i){
       var feats=String(p.features||'').split(',').map(function(s){return s.trim();}).filter(Boolean);
-      var dur=Number(p.duration_days)===0?'Lifetime':(p.duration_days+' days');
+      var days=Number(p.duration_days);
+      var dur=days===0?'Lifetime license':(days+'-day access');
+      var per=days===0?'one-time':(days>=365?'per year':(days>=28?'per month':(days+' days')));
       var seats=(Number(p.max_devices)||1)+' device'+((Number(p.max_devices)||1)>1?'s':'');
+      var base=['<li>'+CHECK+'<span>'+dur+'</span></li>','<li>'+CHECK+'<span>'+seats+'</span></li>'];
+      var extra=feats.map(function(f){return '<li>'+CHECK+'<span>'+esc(f)+'</span></li>';});
+      var pr=p.price; var price=(pr===''||pr==null)?'Free':(isNaN(Number(pr))?String(pr):'$'+pr);
       var buy=p.payment_link
-        ? '<a class="btn" href="'+esc(p.payment_link)+'" target="_blank" rel="noopener">Buy now</a>'
-        : '<button class="btn" onclick="alert(\\'Contact the seller to purchase this plan.\\')">Buy now</button>';
-      var pr=p.price; var price=(pr===''||pr==null)?'':(isNaN(Number(pr))?String(pr):'$'+pr);
-      return '<div class="plan '+(i===2?'featured':'')+'"><h2>'+esc(p.display_name)+'</h2>'+
-        '<div class="price">'+esc(price)+'</div><ul><li>'+dur+' access</li><li>'+seats+'</li>'+
-        feats.map(function(f){return '<li>'+esc(f)+'</li>';}).join('')+'</ul>'+buy+'</div>';
+        ? '<a class="btn" style="width:100%" href="'+esc(p.payment_link)+'" target="_blank" rel="noopener">Buy now</a>'
+        : (price==='Free'
+            ? '<a class="btn ghost" style="width:100%" href="'+esc(DL)+'">Download free trial</a>'
+            : '<span class="soon">Available soon &mdash; check back</span>');
+      return '<div class="plan '+(i===feat?'featured':'')+'">'+
+        (i===feat?'<span class="tag">MOST POPULAR</span>':'')+
+        '<h3>'+esc(p.display_name)+'</h3>'+
+        '<div class="price">'+esc(price)+(price==='Free'?'':'<small></small>')+'</div>'+
+        '<div class="per">'+per+'</div>'+
+        '<ul>'+base.concat(extra).join('')+'</ul>'+buy+'</div>';
     }).join('');
   }
   fetch('?data=plans').then(function(r){return r.json();}).then(function(d){
