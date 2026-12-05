@@ -95,7 +95,7 @@ impl Default for Config {
             abusech_auth_key: String::new(),
             activation_url: String::new(),
             dark_mode: false,
-            update_repo: String::new(),
+            update_repo: String::from("adamu3k/adatech-antivirus"),
         }
     }
 }
