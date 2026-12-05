@@ -530,6 +530,52 @@ const STORE_HTML = `<!DOCTYPE html>
   .modal input:focus{outline:none;border-color:var(--accent)}
   .modal .mmsg{font-size:13px;min-height:16px;margin-top:12px}
   .modal .methods .btn{margin-top:10px}
+
+  /* trust strip */
+  .trust{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:rgba(255,255,255,.015)}
+  .trust .wrap{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:center;justify-content:center;padding:18px 20px}
+  .trust .ti{display:inline-flex;align-items:center;gap:9px;color:var(--muted);font-size:14px;font-weight:600}
+  .trust .ti svg{width:20px;height:20px;stroke:var(--accent2);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+  /* stats band */
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;max-width:900px;margin:0 auto}
+  @media(max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}}
+  .stat-b{text-align:center;background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:var(--radius);padding:22px 12px}
+  .stat-b b{display:block;font-size:30px;font-weight:800;background:linear-gradient(120deg,var(--accent2),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent;letter-spacing:-1px}
+  .stat-b span{color:var(--muted);font-size:13px}
+
+  /* app window mockup */
+  .appshot{position:relative;margin:52px auto 0;max-width:760px}
+  .appshot::after{content:"";position:absolute;left:8%;right:8%;bottom:-26px;height:60px;background:radial-gradient(50% 100% at 50% 0,rgba(59,130,246,.4),transparent 70%);filter:blur(16px);z-index:-1}
+  .appwin{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 40px 100px rgba(0,0,0,.6);text-align:left}
+  .titlebar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.02)}
+  .tdot{width:11px;height:11px;border-radius:50%}
+  .tdot.r{background:#ff5f57}.tdot.y{background:#febc2e}.tdot.g{background:#28c840}
+  .ttitle{margin-left:10px;font-size:13px;color:var(--muted);font-weight:600}
+  .appbody{display:flex;min-height:300px}
+  .appnav{width:58px;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 0;background:rgba(0,0,0,.15)}
+  .navi{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:var(--muted)}
+  .navi svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .navi.active{background:rgba(59,130,246,.16);color:var(--accent2)}
+  .appmain{flex:1;padding:22px}
+  .statusrow{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+  .ring{position:relative;width:118px;height:118px;flex:none}
+  .ring svg{transform:rotate(-90deg);width:118px;height:118px}
+  .ring .rbg{stroke:var(--line);stroke-width:9;fill:none}
+  .ring .rfg{stroke:var(--good);stroke-width:9;fill:none;stroke-linecap:round;stroke-dasharray:327;stroke-dashoffset:0;filter:drop-shadow(0 0 6px rgba(34,197,94,.6))}
+  .rtext{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .rtext b{font-size:24px}.rtext span{font-size:12px;color:var(--good);font-weight:600}
+  .statgrid{flex:1;display:grid;grid-template-columns:repeat(2,1fr);gap:10px;min-width:220px}
+  .statgrid .stat{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .statgrid .stat b{font-size:17px}.statgrid .stat span{display:block;color:var(--muted);font-size:12px}
+  .statgrid .stat span.g{color:var(--good)}
+  .actlist{margin-top:18px;border-top:1px solid var(--line);padding-top:14px;display:flex;flex-direction:column;gap:10px}
+  .act{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+  .act b{color:var(--txt);font-weight:600}
+  .act .at{margin-left:auto;font-size:12px;opacity:.8}
+  .ai{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;flex:none}
+  .ai.ok{background:rgba(34,197,94,.16);color:var(--good)}
+  @media(max-width:600px){.appnav{display:none}.appmain{padding:16px}}
 </style>
 <script src="https://checkout.flutterwave.com/v3.js"></script>
 <script src="https://js.paystack.co/v1/inline.js"></script>
@@ -561,16 +607,50 @@ const STORE_HTML = `<!DOCTYPE html>
     <span><span class="dot"></span> One-click updates</span>
   </div>
 
-  <div class="shieldwrap"><div class="shieldcard">
-    <div class="top">
-      <div class="bigshield">&#128737;</div>
-      <div><h3>You are protected</h3><div class="st">All systems active</div></div>
+  <div class="appshot"><div class="appwin">
+    <div class="titlebar"><span class="tdot r"></span><span class="tdot y"></span><span class="tdot g"></span><span class="ttitle">&#128737; Adatech Antivirus</span></div>
+    <div class="appbody">
+      <aside class="appnav">
+        <span class="navi active"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span>
+        <span class="navi"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg></span>
+        <span class="navi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg></span>
+        <span class="navi"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 13a7.9 7.9 0 000-2l2-1.5-2-3.5-2.4 1a7.6 7.6 0 00-1.7-1L15 3h-4l-.3 2.6a7.6 7.6 0 00-1.7 1l-2.4-1-2 3.5L6.6 11a7.9 7.9 0 000 2l-2 1.5 2 3.5 2.4-1a7.6 7.6 0 001.7 1L11 21h4l.3-2.6a7.6 7.6 0 001.7-1l2.4 1 2-3.5-2-1.5z"/></svg></span>
+      </aside>
+      <div class="appmain">
+        <div class="statusrow">
+          <div class="ring"><svg viewBox="0 0 118 118"><circle class="rbg" cx="59" cy="59" r="52"/><circle class="rfg" cx="59" cy="59" r="52"/></svg><div class="rtext"><b>100%</b><span>Protected</span></div></div>
+          <div class="statgrid">
+            <div class="stat"><b>1,284</b><span>Threats blocked</span></div>
+            <div class="stat"><b>0</b><span>Active threats</span></div>
+            <div class="stat"><b>Today</b><span>Last full scan</span></div>
+            <div class="stat"><b>On</b><span class="g">Real-time shield</span></div>
+          </div>
+        </div>
+        <div class="actlist">
+          <div class="act"><span class="ai ok">&#10003;</span><span>Quarantined <b>trojan.win32.agent</b></span><span class="at">2m ago</span></div>
+          <div class="act"><span class="ai ok">&#10003;</span><span>Blocked phishing page <b>secure-login-bank.co</b></span><span class="at">1h ago</span></div>
+          <div class="act"><span class="ai ok">&#10003;</span><span>Threat database updated</span><span class="at">3h ago</span></div>
+        </div>
+      </div>
     </div>
-    <div class="srow"><span><b>Real-time protection</b></span><span class="on">On</span></div>
-    <div class="srow"><span><b>Ransomware shield</b></span><span class="on">On</span></div>
-    <div class="srow"><span><b>Threat database</b></span><span>Up to date</span></div>
   </div></div>
 </div></header>
+
+<div class="trust"><div class="wrap">
+  <span class="ti"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg> Windows 10 &amp; 11 (64-bit)</span>
+  <span class="ti"><svg viewBox="0 0 24 24"><path d="M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg> Cryptographically signed keys</span>
+  <span class="ti"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7z"/></svg> Built in Rust</span>
+  <span class="ti"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12l3 3 5-6"/></svg> Open source on GitHub</span>
+</div></div>
+
+<section id="stats" style="padding:46px 0"><div class="wrap">
+  <div class="stats">
+    <div class="stat-b"><b>~9 MB</b><span>Tiny installer</span></div>
+    <div class="stat-b"><b>0</b><span>Ads &amp; telemetry</span></div>
+    <div class="stat-b"><b>1-click</b><span>Auto-updates</span></div>
+    <div class="stat-b"><b>100%</b><span>Open source</span></div>
+  </div>
+</div></section>
 
 <section id="features"><div class="wrap">
   <div class="eyebrow">Protection</div>
@@ -648,6 +728,7 @@ const STORE_HTML = `<!DOCTYPE html>
 
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];});}
   var CHECK='<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>';
+  function curSym(){var c=((CFG.paystackPublicKey&&CFG.paystackCurrency)||(CFG.flwPublicKey&&CFG.flwCurrency)||'USD');var m={NGN:'\\u20a6',GHS:'GH\\u20b5',USD:'$',ZAR:'R',KES:'KSh',EUR:'\\u20ac',GBP:'\\u00a3'};return m[c]||(c+' ');}
   var CFG={paystackPublicKey:'',paystackCurrency:'NGN',flwPublicKey:'',flwCurrency:'USD',btcpay:false};
   var PLANS=[];
   function planById(id){for(var i=0;i<PLANS.length;i++){if(String(PLANS[i].plan_id)===String(id))return PLANS[i];}return null;}
@@ -666,7 +747,7 @@ const STORE_HTML = `<!DOCTYPE html>
       var seats=(Number(p.max_devices)||1)+' device'+((Number(p.max_devices)||1)>1?'s':'');
       var base=['<li>'+CHECK+'<span>'+dur+'</span></li>','<li>'+CHECK+'<span>'+seats+'</span></li>'];
       var extra=feats.map(function(f){return '<li>'+CHECK+'<span>'+esc(f)+'</span></li>';});
-      var pr=p.price; var price=(pr===''||pr==null)?'Free':(isNaN(Number(pr))?String(pr):'$'+pr);
+      var pr=p.price; var price=(pr===''||pr==null)?'Free':(isNaN(Number(pr))?String(pr):curSym()+pr);
       var buy;
       if(price==='Free'){buy='<a class="btn ghost" style="width:100%" href="'+esc(DL)+'">Download free trial</a>';}
       else if(hasPay()){buy='<button class="btn buybtn" style="width:100%" data-plan="'+esc(p.plan_id)+'">Buy now</button>';}
