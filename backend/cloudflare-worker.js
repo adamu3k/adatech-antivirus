@@ -18,15 +18,21 @@ const DOWNLOAD_URL =
 const RELEASES_URL = "https://github.com/adamu3k/adatech-antivirus/releases/latest";
 
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
+    const path = url.pathname.replace(/\/+$/, "");
+
+    // Lemon Squeezy sales webhook → verify signature, then issue + email a key.
+    if (method === "POST" && path === "/webhook/lemonsqueezy") {
+      return handleLemonWebhook(request, env);
+    }
 
     // Pages (plain GET, no ?data=) are rendered by the Worker.
     if (method === "GET" && !url.searchParams.has("data")) {
       if (url.searchParams.get("page") === "admin") return htmlResponse(ADMIN_HTML);
       // Convenience: /download redirects straight to the latest installer.
-      if (url.pathname.replace(/\/+$/, "") === "/download") {
+      if (path === "/download") {
         return Response.redirect(DOWNLOAD_URL, 302);
       }
       return htmlResponse(STORE_HTML);
@@ -35,6 +41,87 @@ export default {
     return proxy(request, url);
   },
 };
+
+/* ====================  LEMON SQUEEZY WEBHOOK  ====================
+ * Set these as Worker Variables & Secrets (encrypted) in the Cloudflare dashboard:
+ *   LEMON_WEBHOOK_SECRET  — the signing secret you enter when creating the LS webhook
+ *   ISSUE_SECRET          — must match the ISSUE_SECRET Script Property in Apps Script
+ * Point the Lemon Squeezy webhook at:  https://antivirus.adamun8n.online/webhook/lemonsqueezy
+ * and subscribe to the "order_created" event. Map the plan by adding custom data to each
+ * buy link:  ...&checkout[custom][plan]=lifetime   (or monthly / yearly).
+ */
+async function handleLemonWebhook(request, env) {
+  if (!env || !env.LEMON_WEBHOOK_SECRET || !env.ISSUE_SECRET) {
+    return new Response("webhook not configured", { status: 503 });
+  }
+  const raw = await request.text();
+  const sig = request.headers.get("X-Signature") || "";
+  const event = request.headers.get("X-Event-Name") || "";
+
+  const ok = await verifyHmacSha256Hex(raw, sig, env.LEMON_WEBHOOK_SECRET);
+  if (!ok) return new Response("invalid signature", { status: 401 });
+
+  let payload;
+  try { payload = JSON.parse(raw); } catch (e) { return new Response("bad json", { status: 400 }); }
+
+  // Only fulfil completed orders.
+  if (event && event !== "order_created") return new Response("ignored (" + event + ")", { status: 200 });
+  const attrs = (payload.data && payload.data.attributes) || {};
+  if (attrs.status && String(attrs.status).toLowerCase() !== "paid") {
+    return new Response("ignored (status " + attrs.status + ")", { status: 200 });
+  }
+
+  const custom = (payload.meta && payload.meta.custom_data) || {};
+  const plan = String(custom.plan || inferPlan(attrs) || "").trim();
+  const email = String(attrs.user_email || "").trim();
+  const orderRef = "lemonsqueezy " + ((payload.data && payload.data.id) || attrs.identifier || Date.now());
+  if (!plan) return new Response("no plan mapping; add checkout[custom][plan] to the buy link", { status: 422 });
+
+  const resp = await fetch(TARGET, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    redirect: "follow",
+    body: JSON.stringify({ action: "issue", secret: env.ISSUE_SECRET, plan, email, order_ref: orderRef }),
+  });
+  const text = await resp.text();
+  // Always 200 to Lemon Squeezy on a verified event so it doesn't retry a handled order;
+  // the body carries the result for your logs.
+  return new Response(text, { status: 200, headers: { "content-type": "application/json" } });
+}
+
+/** Best-effort plan guess from the order's product/variant name. */
+function inferPlan(attrs) {
+  const n = String(
+    attrs.variant_name || attrs.product_name ||
+    (attrs.first_order_item && (attrs.first_order_item.variant_name || attrs.first_order_item.product_name)) || ""
+  ).toLowerCase();
+  if (n.indexOf("life") >= 0) return "lifetime";
+  if (n.indexOf("year") >= 0 || n.indexOf("annual") >= 0) return "yearly";
+  if (n.indexOf("month") >= 0) return "monthly";
+  return "";
+}
+
+/** Verify a hex HMAC-SHA256 signature over the raw body, constant-time. */
+async function verifyHmacSha256Hex(raw, sigHex, secret) {
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+    );
+    const mac = await crypto.subtle.sign("HMAC", key, enc.encode(raw));
+    const hex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    return timingSafeEqualHex(hex, String(sigHex || "").toLowerCase());
+  } catch (e) {
+    return false;
+  }
+}
+
+function timingSafeEqualHex(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
 
 function htmlResponse(body) {
   return new Response(body, {

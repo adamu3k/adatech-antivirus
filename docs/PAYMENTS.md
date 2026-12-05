@@ -58,13 +58,50 @@ When a file runs low on keys, generate more in the admin (**Generate keys** → 
 
 ---
 
-## Option C — (Advanced) Fully automatic with YOUR keys via webhook
-If you'd rather not pre-upload keys and want the backend to mint a key at the moment of sale, your Apps Script already has an `issue` endpoint:
-```
-POST https://antivirus.adamun8n.online/
-{ "action":"issue", "secret":"<ISSUE_SECRET>", "plan":"lifetime" }
-```
-You can point a Gumroad/Stripe **"ping"/webhook** at a tiny endpoint that calls this and emails the returned key. This needs a small amount of setup — ask me and I'll build it if you want it.
+## Option C — Fully automatic via Lemon Squeezy webhook (BUILT ✅)
+
+This is now set up. When someone buys, Lemon Squeezy calls a secure endpoint on your domain, which
+verifies the signature, mints a fresh Adatech key, and **emails it to the buyer automatically** — you
+never touch it and you never run out of keys.
+
+**Endpoint (already live):** `https://antivirus.adamun8n.online/webhook/lemonsqueezy`
+It is dormant until you set the two secrets below, so nothing happens by accident.
+
+### Go-live checklist (do this once, when your Lemon Squeezy account is ready)
+
+1. **Create your LS store + one product per plan** (Monthly / Yearly / Lifetime) with your prices.
+
+2. **Tag each buy link with its plan** so the backend knows which key to issue. Add this to the end of
+   each product's buy URL:
+   - Monthly  → `?checkout[custom][plan]=monthly`
+   - Yearly   → `?checkout[custom][plan]=yearly`
+   - Lifetime → `?checkout[custom][plan]=lifetime`
+   (If you forget, the backend also tries to guess from the product name containing "month/year/life".)
+   Paste these tagged links into **admin → Plans → payment_link → Save** so the Buy buttons use them.
+
+3. **Create the webhook** in Lemon Squeezy: **Settings → Webhooks → +**
+   - Callback URL: `https://antivirus.adamun8n.online/webhook/lemonsqueezy`
+   - Signing secret: make up a strong random string and **copy it** (you'll paste it in step 4).
+   - Events: tick **order_created**.
+
+4. **Add the two secrets to the Cloudflare Worker:** dashboard → Workers & Pages → **adatech-store**
+   → **Settings → Variables and Secrets → + Add**, type = *Secret* (encrypted), for each:
+   - `LEMON_WEBHOOK_SECRET` = the signing secret from step 3
+   - `ISSUE_SECRET` = the value in `backend/keys/secrets.txt` (the `ISSUE_SECRET` line)
+   Then **Deploy**.
+
+5. **Update the Apps Script** (one time) so duplicate webhook retries can't issue two keys: open the
+   Apps Script project, replace its code with the latest `backend/Code.gs`, Save, and **Deploy → New
+   deployment** (or "Manage deployments → edit → new version"). *(Ask me and I can do this in the browser.)*
+
+6. **Test:** use Lemon Squeezy's **"Send test"** on the webhook, or buy with their test mode. A key should
+   land in the buyer's inbox and appear in **admin → Keys** with note `lemonsqueezy <order-id>`.
+
+### How it stays safe
+- The endpoint **rejects anything without a valid signature** (HMAC-SHA256 of the exact request body).
+- It only acts on **order_created** events with status **paid**.
+- Retries are **idempotent** — the same order never issues two keys (after step 5).
+- Both secrets live **only** in the Worker (encrypted) and Apps Script — never in the app or the repo.
 
 ---
 

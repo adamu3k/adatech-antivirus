@@ -214,7 +214,17 @@ function handleIssue(body) {
   const email = String(body.email || '').trim();
   const plan = planById(planId);
   if (!plan) return { ok: false, error: 'unknown plan' };
-  const key = createKey(planId, email, String(body.note || 'sale'));
+
+  // Idempotency: payment webhooks are retried. If an order_ref was supplied and a
+  // key for that exact order already exists, return it instead of issuing again.
+  const orderRef = String(body.order_ref || '').trim();
+  if (orderRef) {
+    const existing = findRow(sheet(SHEET_KEYS), 'note', orderRef);
+    if (existing) return { ok: true, key: existing.data.key, duplicate: true };
+  }
+
+  const note = orderRef || String(body.note || 'sale');
+  const key = createKey(planId, email, note);
   if (email) emailKey(email, key, plan);
   return { ok: true, key: key };
 }
