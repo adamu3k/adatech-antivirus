@@ -23,9 +23,21 @@ export default {
     const method = request.method.toUpperCase();
     const path = url.pathname.replace(/\/+$/, "");
 
-    // Lemon Squeezy sales webhook → verify signature, then issue + email a key.
-    if (method === "POST" && path === "/webhook/lemonsqueezy") {
-      return handleLemonWebhook(request, env);
+    // Public (non-secret) front-end config: which pay methods are enabled.
+    if (method === "GET" && path === "/config.json") {
+      return json200({
+        flwPublicKey: (env && env.FLW_PUBLIC_KEY) || "",
+        flwCurrency: (env && env.FLW_CURRENCY) || "USD",
+        btcpay: !!(env && env.BTCPAY_URL),
+      });
+    }
+    // Sales webhooks / crypto invoice creation.
+    if (method === "POST" && path === "/webhook/lemonsqueezy") return handleLemonWebhook(request, env);
+    if (method === "POST" && path === "/webhook/flutterwave") return handleFlutterwaveWebhook(request, env);
+    if (method === "POST" && path === "/pay/btcpay") return handleBtcpayCreate(request, env);
+    if (method === "POST" && path === "/webhook/btcpay") return handleBtcpayWebhook(request, env);
+    if (method === "OPTIONS" && (path === "/pay/btcpay" || path === "/config.json")) {
+      return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
     // Pages (plain GET, no ?data=) are rendered by the Worker.
@@ -158,6 +170,169 @@ function corsHeaders() {
   };
 }
 
+function json200(obj) {
+  return new Response(JSON.stringify(obj), {
+    status: 200,
+    headers: Object.assign({ "content-type": "application/json" }, corsHeaders()),
+  });
+}
+
+/* ====================  FLUTTERWAVE WEBHOOK  ====================
+ * Worker Secrets:  FLW_SECRET_KEY, FLW_SECRET_HASH, ISSUE_SECRET
+ * Worker Variable: FLW_PUBLIC_KEY (public, injected into the store), FLW_CURRENCY (e.g. USD, GHS, NGN)
+ * In the Flutterwave dashboard set the webhook URL to:
+ *   https://antivirus.adamun8n.online/webhook/flutterwave
+ * and set the "Secret hash" to the same value as FLW_SECRET_HASH.
+ * The store sends meta.plan on each payment so we know which key to issue.
+ */
+async function handleFlutterwaveWebhook(request, env) {
+  if (!env || !env.FLW_SECRET_HASH || !env.FLW_SECRET_KEY || !env.ISSUE_SECRET) {
+    return new Response("not configured", { status: 503 });
+  }
+  const hash = request.headers.get("verif-hash") || "";
+  if (!timingSafeEqualHex(hash, env.FLW_SECRET_HASH)) {
+    return new Response("invalid signature", { status: 401 });
+  }
+  const raw = await request.text();
+  let body;
+  try { body = JSON.parse(raw); } catch (e) { return new Response("bad json", { status: 400 }); }
+
+  const data = body.data || {};
+  if (String(data.status || "").toLowerCase() !== "successful") {
+    return new Response("ignored (status " + data.status + ")", { status: 200 });
+  }
+  // Re-verify server-side with Flutterwave so a spoofed body can't mint a key.
+  let v = data;
+  try {
+    const vr = await fetch(
+      "https://api.flutterwave.com/v3/transactions/" + encodeURIComponent(data.id) + "/verify",
+      { headers: { Authorization: "Bearer " + env.FLW_SECRET_KEY } }
+    );
+    const vj = await vr.json();
+    if (vj && vj.status === "success" && vj.data && String(vj.data.status).toLowerCase() === "successful") {
+      v = vj.data;
+    } else {
+      return new Response("verify failed", { status: 200 });
+    }
+  } catch (e) {
+    return new Response("verify error", { status: 200 });
+  }
+
+  const meta = v.meta || data.meta || {};
+  const plan = String(meta.plan || meta.Plan || "").trim();
+  const email = String((v.customer && v.customer.email) || "").trim();
+  const orderRef = "flutterwave " + (v.tx_ref || v.id);
+  if (!plan) return new Response("no plan mapping", { status: 200 });
+
+  const resp = await fetch(TARGET, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    redirect: "follow",
+    body: JSON.stringify({ action: "issue", secret: env.ISSUE_SECRET, plan, email, order_ref: orderRef }),
+  });
+  return new Response(await resp.text(), { status: 200, headers: { "content-type": "application/json" } });
+}
+
+/* ====================  BTCPAY SERVER (self-hosted crypto, 0% fee)  ====================
+ * Worker Variables/Secrets:
+ *   BTCPAY_URL          e.g. https://btcpay.yourdomain.com   (your self-hosted instance)
+ *   BTCPAY_API_KEY      a Greenfield API key with invoice create/view on your store
+ *   BTCPAY_STORE_ID     your BTCPay store id
+ *   BTCPAY_WEBHOOK_SECRET  the signing secret you set on the BTCPay webhook
+ *   BTCPAY_CURRENCY     optional, defaults to USD
+ *   STORE_URL           optional, where to send the buyer after paying
+ * Set the BTCPay webhook to:  https://antivirus.adamun8n.online/webhook/btcpay  (event: Invoice Settled)
+ */
+async function handleBtcpayCreate(request, env) {
+  if (!env || !env.BTCPAY_URL || !env.BTCPAY_API_KEY || !env.BTCPAY_STORE_ID) {
+    return json200({ error: "crypto payments are not set up yet" });
+  }
+  let b;
+  try { b = await request.json(); } catch (e) { return json200({ error: "bad request" }); }
+  const planId = String((b && b.plan) || "").trim();
+  const email = String((b && b.email) || "").trim();
+  if (!planId) return json200({ error: "missing plan" });
+
+  // Never trust a client-sent amount — look the price up from the plans.
+  let price = 0;
+  const currency = env.BTCPAY_CURRENCY || "USD";
+  try {
+    const pr = await fetch(TARGET + "?data=plans");
+    const pj = await pr.json();
+    const plans = (pj && pj.plans) || [];
+    const p = plans.find(function (x) { return String(x.plan_id) === planId; });
+    if (!p) return json200({ error: "unknown plan" });
+    price = Number(p.price) || 0;
+  } catch (e) {
+    return json200({ error: "could not load plan" });
+  }
+  if (price <= 0) return json200({ error: "this plan is not for sale" });
+
+  const base = env.BTCPAY_URL.replace(/\/+$/, "");
+  const invoice = {
+    amount: price,
+    currency: currency,
+    metadata: { plan: planId, buyerEmail: email, orderSource: "adatech-store" },
+    checkout: { redirectURL: (env.STORE_URL || "https://antivirus.adamun8n.online") + "/?paid=crypto" },
+  };
+  try {
+    const r = await fetch(base + "/api/v1/stores/" + encodeURIComponent(env.BTCPAY_STORE_ID) + "/invoices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "token " + env.BTCPAY_API_KEY },
+      body: JSON.stringify(invoice),
+    });
+    const j = await r.json();
+    if (j && j.checkoutLink) return json200({ checkoutLink: j.checkoutLink });
+    return json200({ error: "could not create invoice" });
+  } catch (e) {
+    return json200({ error: "could not reach the crypto server" });
+  }
+}
+
+async function handleBtcpayWebhook(request, env) {
+  if (!env || !env.BTCPAY_URL || !env.BTCPAY_WEBHOOK_SECRET || !env.BTCPAY_API_KEY || !env.BTCPAY_STORE_ID || !env.ISSUE_SECRET) {
+    return new Response("not configured", { status: 503 });
+  }
+  const raw = await request.text();
+  const sigHeader = request.headers.get("BTCPay-Sig") || "";
+  const sig = sigHeader.indexOf("sha256=") === 0 ? sigHeader.slice(7) : sigHeader;
+  const ok = await verifyHmacSha256Hex(raw, sig, env.BTCPAY_WEBHOOK_SECRET);
+  if (!ok) return new Response("invalid signature", { status: 401 });
+
+  let body;
+  try { body = JSON.parse(raw); } catch (e) { return new Response("bad json", { status: 400 }); }
+  const type = body.type || "";
+  if (type !== "InvoiceSettled" && type !== "InvoicePaymentSettled") {
+    return new Response("ignored (" + type + ")", { status: 200 });
+  }
+  const invoiceId = body.invoiceId || body.invoiceID || "";
+  if (!invoiceId) return new Response("no invoice id", { status: 200 });
+
+  const base = env.BTCPAY_URL.replace(/\/+$/, "");
+  let meta = {};
+  try {
+    const ir = await fetch(
+      base + "/api/v1/stores/" + encodeURIComponent(env.BTCPAY_STORE_ID) + "/invoices/" + encodeURIComponent(invoiceId),
+      { headers: { Authorization: "token " + env.BTCPAY_API_KEY } }
+    );
+    const ij = await ir.json();
+    meta = (ij && ij.metadata) || {};
+  } catch (e) {
+    return new Response("meta error", { status: 200 });
+  }
+  const plan = String(meta.plan || "").trim();
+  const email = String(meta.buyerEmail || "").trim();
+  if (!plan) return new Response("no plan mapping", { status: 200 });
+
+  const resp = await fetch(TARGET, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    redirect: "follow",
+    body: JSON.stringify({ action: "issue", secret: env.ISSUE_SECRET, plan, email, order_ref: "btcpay " + invoiceId }),
+  });
+  return new Response(await resp.text(), { status: 200, headers: { "content-type": "application/json" } });
+}
+
 /* ====================  STOREFRONT  ==================== */
 const STORE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -277,7 +452,20 @@ const STORE_HTML = `<!DOCTYPE html>
 
   footer{border-top:1px solid var(--line);padding:30px 0;color:var(--muted);font-size:13px}
   footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+
+  /* checkout modal */
+  .backdrop{display:none;position:fixed;inset:0;background:rgba(2,6,16,.78);z-index:100;align-items:center;justify-content:center;padding:20px}
+  .modal{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:18px;padding:26px;max-width:420px;width:100%;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+  .modal h3{margin:0 0 4px;font-size:20px}
+  .modal .x{float:right;cursor:pointer;color:var(--muted);font-size:24px;line-height:1}
+  .modal .x:hover{color:var(--txt)}
+  .modal p.note{text-align:left;margin:4px 0 0;font-size:13.5px;color:var(--muted)}
+  .modal input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#060c18;color:var(--txt);font-size:15px;margin:14px 0 4px}
+  .modal input:focus{outline:none;border-color:var(--accent)}
+  .modal .mmsg{font-size:13px;min-height:16px;margin-top:12px}
+  .modal .methods .btn{margin-top:10px}
 </style>
+<script src="https://checkout.flutterwave.com/v3.js"></script>
 </head>
 <body>
 
@@ -373,6 +561,15 @@ const STORE_HTML = `<!DOCTYPE html>
   </div>
 </div></section>
 
+<div class="backdrop" id="mBackdrop"><div class="modal">
+  <span class="x" onclick="closeBuy()">&times;</span>
+  <h3 id="mTitle">Buy</h3>
+  <p class="note">Enter your email &mdash; your licence key is sent there instantly after payment.</p>
+  <input id="mEmail" type="email" placeholder="you@email.com" autocomplete="email">
+  <div class="methods" id="mMethods"></div>
+  <div class="mmsg" id="mMsg"></div>
+</div></div>
+
 <footer><div class="wrap">
   <span>&copy; Adatech &bull; Signed, device-locked protection for Windows</span>
   <span><a href="#features">Features</a> &nbsp;&middot;&nbsp; <a href="#pricing">Pricing</a> &nbsp;&middot;&nbsp; <a id="footdl" href="#download">Download</a></span>
@@ -384,12 +581,17 @@ const STORE_HTML = `<!DOCTYPE html>
 
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];});}
   var CHECK='<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>';
+  var CFG={flwPublicKey:'',flwCurrency:'USD',btcpay:false};
+  var PLANS=[];
+  function planById(id){for(var i=0;i<PLANS.length;i++){if(String(PLANS[i].plan_id)===String(id))return PLANS[i];}return null;}
+  function hasPay(){return !!(CFG.flwPublicKey||CFG.btcpay);}
 
   function render(plans){
+    PLANS=plans||[];
     var el=document.getElementById('plans');
-    if(!plans||!plans.length){el.textContent='No plans available yet.';return;}
-    var feat=plans.length>2?2:plans.length-1;
-    el.innerHTML=plans.map(function(p,i){
+    if(!PLANS.length){el.textContent='No plans available yet.';return;}
+    var feat=PLANS.length>2?2:PLANS.length-1;
+    el.innerHTML=PLANS.map(function(p,i){
       var feats=String(p.features||'').split(',').map(function(s){return s.trim();}).filter(Boolean);
       var days=Number(p.duration_days);
       var dur=days===0?'Lifetime license':(days+'-day access');
@@ -398,11 +600,11 @@ const STORE_HTML = `<!DOCTYPE html>
       var base=['<li>'+CHECK+'<span>'+dur+'</span></li>','<li>'+CHECK+'<span>'+seats+'</span></li>'];
       var extra=feats.map(function(f){return '<li>'+CHECK+'<span>'+esc(f)+'</span></li>';});
       var pr=p.price; var price=(pr===''||pr==null)?'Free':(isNaN(Number(pr))?String(pr):'$'+pr);
-      var buy=p.payment_link
-        ? '<a class="btn" style="width:100%" href="'+esc(p.payment_link)+'" target="_blank" rel="noopener">Buy now</a>'
-        : (price==='Free'
-            ? '<a class="btn ghost" style="width:100%" href="'+esc(DL)+'">Download free trial</a>'
-            : '<span class="soon">Available soon &mdash; check back</span>');
+      var buy;
+      if(price==='Free'){buy='<a class="btn ghost" style="width:100%" href="'+esc(DL)+'">Download free trial</a>';}
+      else if(hasPay()){buy='<button class="btn buybtn" style="width:100%" data-plan="'+esc(p.plan_id)+'">Buy now</button>';}
+      else if(p.payment_link){buy='<a class="btn" style="width:100%" href="'+esc(p.payment_link)+'" target="_blank" rel="noopener">Buy now</a>';}
+      else{buy='<span class="soon">Available soon &mdash; check back</span>';}
       return '<div class="plan '+(i===feat?'featured':'')+'">'+
         (i===feat?'<span class="tag">MOST POPULAR</span>':'')+
         '<h3>'+esc(p.display_name)+'</h3>'+
@@ -410,10 +612,69 @@ const STORE_HTML = `<!DOCTYPE html>
         '<div class="per">'+per+'</div>'+
         '<ul>'+base.concat(extra).join('')+'</ul>'+buy+'</div>';
     }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('.buybtn'),function(b){
+      b.addEventListener('click',function(){openBuy(b.getAttribute('data-plan'));});
+    });
   }
-  fetch('?data=plans').then(function(r){return r.json();}).then(function(d){
-    render(d&&d.ok?d.plans:(Array.isArray(d)?d:[]));
-  }).catch(function(){document.getElementById('plans').textContent='Could not load plans.';});
+  function loadPlans(){
+    fetch('?data=plans').then(function(r){return r.json();}).then(function(d){
+      render(d&&d.ok?d.plans:(Array.isArray(d)?d:[]));
+    }).catch(function(){document.getElementById('plans').textContent='Could not load plans.';});
+  }
+  fetch('/config.json').then(function(r){return r.json();}).then(function(c){
+    if(c){CFG.flwPublicKey=c.flwPublicKey||'';CFG.flwCurrency=c.flwCurrency||'USD';CFG.btcpay=!!c.btcpay;}
+  }).catch(function(){}).then(loadPlans);
+
+  /* ---- checkout modal ---- */
+  function openBuy(planId){
+    var p=planById(planId); if(!p)return;
+    document.getElementById('mTitle').textContent='Buy '+(p.display_name||planId);
+    document.getElementById('mEmail').value='';
+    var msg=document.getElementById('mMsg'); msg.textContent=''; msg.style.color='';
+    var box=document.getElementById('mMethods'); var h='';
+    if(CFG.flwPublicKey){h+='<button class="btn" style="width:100%" id="mCard">Pay with card / mobile money</button>';}
+    if(CFG.btcpay){h+='<button class="btn ghost" style="width:100%" id="mCrypto">Pay with crypto (Bitcoin)</button>';}
+    box.innerHTML=h;
+    if(CFG.flwPublicKey){document.getElementById('mCard').addEventListener('click',function(){payFlutterwave(p);});}
+    if(CFG.btcpay){document.getElementById('mCrypto').addEventListener('click',function(){payBtcpay(p);});}
+    document.getElementById('mBackdrop').style.display='flex';
+    document.getElementById('mEmail').focus();
+  }
+  function closeBuy(){document.getElementById('mBackdrop').style.display='none';}
+  var bd=document.getElementById('mBackdrop');
+  if(bd){bd.addEventListener('click',function(e){if(e.target===bd)closeBuy();});}
+
+  function getEmail(){
+    var e=document.getElementById('mEmail').value.trim();
+    var at=e.indexOf('@'); var dot=e.lastIndexOf('.');
+    var msg=document.getElementById('mMsg');
+    if(at<1||dot<at+2||dot>=e.length-1){msg.style.color='#f87171';msg.textContent='Enter a valid email so we can send your key.';return null;}
+    return e;
+  }
+  function amountNumber(p){var n=Number(p.price);return isNaN(n)?0:n;}
+
+  function payFlutterwave(p){
+    var email=getEmail(); if(!email)return;
+    if(typeof FlutterwaveCheckout!=='function'){document.getElementById('mMsg').textContent='Payment library did not load. Refresh and try again.';return;}
+    var txref='ADA-'+Date.now()+'-'+Math.floor(Math.random()*1000000);
+    FlutterwaveCheckout({
+      public_key:CFG.flwPublicKey, tx_ref:txref, amount:amountNumber(p), currency:CFG.flwCurrency||'USD',
+      payment_options:'card,mobilemoney,mobilemoneyghana,ussd,banktransfer',
+      customer:{email:email}, meta:{plan:p.plan_id},
+      customizations:{title:'Adatech Antivirus',description:(p.display_name||'')+' licence'},
+      callback:function(){var m=document.getElementById('mMsg');m.style.color='#4ade80';m.textContent='Payment received. Your licence key is on its way to '+email+'.';},
+      onclose:function(){}
+    });
+  }
+  function payBtcpay(p){
+    var email=getEmail(); if(!email)return;
+    var m=document.getElementById('mMsg'); m.style.color=''; m.textContent='Creating crypto invoice...';
+    fetch('/pay/btcpay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan:p.plan_id,email:email})})
+      .then(function(r){return r.json();}).then(function(d){
+        if(d&&d.checkoutLink){window.location.href=d.checkoutLink;}
+        else{m.style.color='#f87171';m.textContent=(d&&d.error)||'Could not start crypto checkout.';}
+      }).catch(function(){m.style.color='#f87171';m.textContent='Could not reach the server.';});
+  }
 
   function checkKey(){
     var key=document.getElementById('key').value.trim().toUpperCase();

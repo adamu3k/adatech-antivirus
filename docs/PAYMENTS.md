@@ -1,136 +1,135 @@
-# Accepting Payments — Gumroad / Lemon Squeezy (no monthly fees)
+# Accepting Payments — Adatech
 
-This is the simplest way to take money for Adatech **and deliver a licence key automatically**, with:
-- **no monthly gateway fee** (they only take a small cut per sale),
-- **no coding**, and
-- **no manual work per sale** — the buyer pays and instantly gets a key by email.
+Your store accepts payment through **your own backend** and delivers a licence key **automatically by
+email** the moment payment is confirmed. Three methods are wired in:
 
-The trick: you pre-generate a batch of Adatech keys and upload them to the platform. The platform hands out **one key per sale** automatically, and those keys already work with your app and admin panel.
-
-> I already generated a starter batch for you: see `backend/keys/gumroad/monthly-keys.txt`, `yearly-keys.txt`, and `lifetime-keys.txt` (10 keys each). These are private — they live in the gitignored keys folder and are **not** on GitHub. Generate more any time from the admin page.
-
----
-
-## Option A — Gumroad (recommended for simplicity)
-
-### 1. Create your account
-Go to **https://gumroad.com** → sign up (free). Add a payout method (bank or PayPal) in **Settings → Payments**.
-
-### 2. Create one product per plan
-For each plan (Monthly, Yearly, Lifetime), create a product:
-- **Products → New product → "I want to sell… a digital product"**.
-- Name: e.g. *"Adatech Antivirus — Lifetime (1 device)"*.
-- Price: `$3` / `$20` / `$49` to match your plans.
-- In the content/description, add the download link and short instructions (see template below).
-
-### 3. Turn on automatic licence-key delivery
-In the product editor:
-- Open **Settings → "Generate a unique licence key per sale"**… **but** you want *your* keys, not Gumroad's random ones. So instead use the **"Content" / file or "Redirect / custom receipt"** approach:
-  - Simplest reliable method: enable Gumroad's **"License keys"** toggle only if you're fine with *their* keys **and** you set up the webhook in Option C. 
-  - **Easiest no-code method:** put your pre-made keys in the product as **stock-limited variants** or deliver via the **"Unique content per customer"** feature if your Gumroad plan has it. If not available, use the receipt email + the key list you hand out, or move to Lemon Squeezy (Option B), which has first-class "upload a list of keys" support.
-
-> Gumroad's built-in key generator makes *its own* keys. To deliver *your* Adatech keys automatically with zero code, **Lemon Squeezy (Option B) is actually the better fit** — it lets you upload your own key list directly. Use Gumroad if you prefer its simplicity and are OK with Option C's small webhook, or with emailing keys from your batch.
-
-### 4. Get the product link and wire it into your store
-Copy each product's URL (e.g. `https://yourname.gumroad.com/l/adatech-lifetime`), then:
-- Open **https://antivirus.adamun8n.online/?page=admin**
-- Log in with your admin token.
-- In **Plans**, paste the product URL into the **payment_link** box for that plan → **Save**.
-- Your storefront's **"Available soon"** button instantly becomes a **"Buy now"** button that opens that checkout. ✅
-
----
-
-## Option B — Lemon Squeezy (best for "upload my own keys")
-
-Lemon Squeezy is built for selling software licences and **lets you upload your own key list** so buyers get *your* Adatech keys automatically. It's also a "merchant of record," meaning **they handle sales tax/VAT for you**.
-
-### Steps
-1. Sign up at **https://www.lemonsqueezy.com** (free; they take a per-sale cut).
-2. Create a **Store**, then a **Product** per plan (Monthly / Yearly / Lifetime) with your prices.
-3. In the product, choose **"License keys"** → **"I'll provide my own keys"** → **upload the matching file**:
-   - Monthly → `backend/keys/gumroad/monthly-keys.txt`
-   - Yearly → `backend/keys/gumroad/yearly-keys.txt`
-   - Lifetime → `backend/keys/gumroad/lifetime-keys.txt`
-4. Lemon Squeezy will **deliver one of your keys per sale** automatically, by email.
-5. Copy each product's **Buy link** and paste it into the matching **payment_link** in your admin page (same as Gumroad step 4 above). Buttons go live instantly.
-
-When a file runs low on keys, generate more in the admin (**Generate keys** → pick plan → count) and upload the new ones.
-
----
-
-## Option C — Fully automatic via Lemon Squeezy webhook (BUILT ✅)
-
-This is now set up. When someone buys, Lemon Squeezy calls a secure endpoint on your domain, which
-verifies the signature, mints a fresh Adatech key, and **emails it to the buyer automatically** — you
-never touch it and you never run out of keys.
-
-**Endpoint (already live):** `https://antivirus.adamun8n.online/webhook/lemonsqueezy`
-It is dormant until you set the two secrets below, so nothing happens by accident.
-
-### Go-live checklist (do this once, when your Lemon Squeezy account is ready)
-
-1. **Create your LS store + one product per plan** (Monthly / Yearly / Lifetime) with your prices.
-
-2. **Tag each buy link with its plan** so the backend knows which key to issue. Add this to the end of
-   each product's buy URL:
-   - Monthly  → `?checkout[custom][plan]=monthly`
-   - Yearly   → `?checkout[custom][plan]=yearly`
-   - Lifetime → `?checkout[custom][plan]=lifetime`
-   (If you forget, the backend also tries to guess from the product name containing "month/year/life".)
-   Paste these tagged links into **admin → Plans → payment_link → Save** so the Buy buttons use them.
-
-3. **Create the webhook** in Lemon Squeezy: **Settings → Webhooks → +**
-   - Callback URL: `https://antivirus.adamun8n.online/webhook/lemonsqueezy`
-   - Signing secret: make up a strong random string and **copy it** (you'll paste it in step 4).
-   - Events: tick **order_created**.
-
-4. **Add the two secrets to the Cloudflare Worker:** dashboard → Workers & Pages → **adatech-store**
-   → **Settings → Variables and Secrets → + Add**, type = *Secret* (encrypted), for each:
-   - `LEMON_WEBHOOK_SECRET` = the signing secret from step 3
-   - `ISSUE_SECRET` = the value in `backend/keys/secrets.txt` (the `ISSUE_SECRET` line)
-   Then **Deploy**.
-
-5. **Update the Apps Script** (one time) so duplicate webhook retries can't issue two keys: open the
-   Apps Script project, replace its code with the latest `backend/Code.gs`, Save, and **Deploy → New
-   deployment** (or "Manage deployments → edit → new version"). *(Ask me and I can do this in the browser.)*
-
-6. **Test:** use Lemon Squeezy's **"Send test"** on the webhook, or buy with their test mode. A key should
-   land in the buyer's inbox and appear in **admin → Keys** with note `lemonsqueezy <order-id>`.
-
-### How it stays safe
-- The endpoint **rejects anything without a valid signature** (HMAC-SHA256 of the exact request body).
-- It only acts on **order_created** events with status **paid**.
-- Retries are **idempotent** — the same order never issues two keys (after step 5).
-- Both secrets live **only** in the Worker (encrypted) and Apps Script — never in the app or the repo.
-
----
-
-## Buyer instructions template (paste into the product description / receipt)
-
-```
-Thanks for buying Adatech Antivirus! 🛡️
-
-1. Download the app:  https://antivirus.adamun8n.online/download
-2. Run AdatechSetup.exe and open Adatech.
-3. Go to Licensing and paste your key:  {{your key}}
-4. You're protected. The app keeps itself updated automatically.
-
-One key works on one PC. Need to move it to a new PC? Reply to this email.
-```
-
----
-
-## Managing it all
-- **See / revoke / reset keys:** admin page → Keys table.
-- **Move a key to a new PC:** admin → find the key → **Reset devices** → buyer re-activates.
-- **Make more keys:** admin → **Generate keys** → choose plan + count → copy the list.
-- **Change prices/plans:** admin → **Plans** → edit → Save (the storefront updates instantly).
-
-## Fees at a glance (no monthly cost on any of these)
-| Platform | Per-sale fee (approx.) | Handles tax? | Upload your own keys? |
+| Method | Covers | Fee | Hosting |
 |---|---|---|---|
-| Gumroad | ~10% + card fees (flat on some plans) | Partly | Limited |
-| Lemon Squeezy | ~5% + 50¢ | ✅ Yes (merchant of record) | ✅ Yes |
-| Stripe Payment Links | ~2.9% + 30¢ | ❌ You handle it | N/A (needs webhook) |
+| **Flutterwave** (primary) | Cards, **mobile money**, bank, USSD | ~1.5% local (no monthly/platform fee) | Flutterwave hosted checkout |
+| **BTCPay Server** | Bitcoin / Lightning (crypto) | **0%** (only blockchain network fees) | **Self-hosted** by you |
+| Lemon Squeezy / Gumroad | Cards (global) | ~5–10% | Their platform |
 
-**Recommendation:** **Lemon Squeezy** if you want fully-automatic delivery of your own keys with tax handled; **Gumroad** if you want the simplest possible setup and don't mind Option C or emailing keys.
+> **Honest note on "0% for cards/mobile money":** it doesn't exist. The percentage on cards goes to
+> Visa/Mastercard + banks; on mobile money it goes to the telco (MTN/Vodafone/AirtelTigo). Flutterwave's
+> ~1.5% *is* those fees — you can't go lower for cards/MoMo. **BTCPay is the only true 0% option, and it's
+> crypto-only.** That's why both are set up: Flutterwave for everyday buyers, BTCPay for fee-free crypto.
+
+Everything below is already built and deployed. The endpoints are **dormant and safe** until you add the
+secrets, so nothing can fire by accident.
+
+---
+
+## How a sale works (both methods)
+
+1. Buyer clicks **Buy now** on the store → a small modal asks for their email.
+2. **Card/mobile money:** Flutterwave's secure checkout opens (hosted by Flutterwave — you never touch card data).
+   **Crypto:** the store creates a BTCPay invoice and sends the buyer to your BTCPay checkout.
+3. On success the payment provider calls your Worker webhook. The Worker **verifies the signature**, then
+   tells your backend to **mint a fresh Adatech key and email it to the buyer**.
+4. Retries are **idempotent** — the same order never issues two keys.
+
+---
+
+## PART A — Flutterwave (cards + mobile money)
+
+### 1. Create your Flutterwave account
+Sign up at **https://flutterwave.com**, complete business verification, and add your payout bank/MoMo
+account. In **Settings → API Keys**, copy your **Public Key**, **Secret Key**, and set a **Secret Hash**
+(make up a strong random string).
+
+### 2. Add the keys to the Cloudflare Worker
+Dashboard → Workers & Pages → **adatech-store** → **Settings → Variables and Secrets → + Add**:
+
+| Name | Type | Value |
+|---|---|---|
+| `FLW_PUBLIC_KEY` | Text (plain) | your Flutterwave **public** key (safe to expose) |
+| `FLW_SECRET_KEY` | **Secret** (encrypted) | your Flutterwave **secret** key |
+| `FLW_SECRET_HASH` | **Secret** (encrypted) | the secret hash you chose |
+| `FLW_CURRENCY` | Text | `USD` (or `GHS` / `NGN` — see note below) |
+| `ISSUE_SECRET` | **Secret** (encrypted) | the `ISSUE_SECRET` value from `backend/keys/secrets.txt` |
+
+Then **Deploy**. As soon as `FLW_PUBLIC_KEY` is set, the store's **Buy now** buttons become live and open
+the card/mobile-money checkout — no code change needed.
+
+### 3. Point the webhook at your backend
+In Flutterwave → **Settings → Webhooks**:
+- URL: `https://antivirus.adamun8n.online/webhook/flutterwave`
+- Secret hash: the **same** value as `FLW_SECRET_HASH`.
+- Save.
+
+### 4. Currency & mobile money note
+Mobile money is settled in **local currency**. If you want MTN/Vodafone MoMo, set `FLW_CURRENCY=GHS`
+(Ghana) or `NGN` (Nigeria) **and set your plan prices in that currency** (admin → Plans → price). If you
+keep `USD`, cards work worldwide but some mobile-money channels may not show. Pick the currency that
+matches your buyers.
+
+### 5. Test
+Use Flutterwave **test mode** keys first (toggle in their dashboard). Make a test purchase → a key should
+arrive in the buyer's inbox and appear in **admin → Keys** with note `flutterwave <tx_ref>`. Then switch
+to live keys.
+
+---
+
+## PART B — BTCPay Server (self-hosted crypto, 0% fee)
+
+BTCPay is **your own** payment server — no company in the middle, funds go straight to your wallet.
+
+### 1. Install BTCPay Server
+Easiest: a one-click deploy on a cheap VPS (~$5–10/mo) — see **https://docs.btcpayserver.org/Deployment/**
+(LunaNode / Luna, or Docker on any VPS). You *can* run it on your PC, but a VPS is recommended so it's
+always online to receive payments. During setup you create a wallet (or connect an existing one) — that's
+where your money lands.
+
+### 2. Create a store + API key + webhook in BTCPay
+- Create a **Store** and connect your wallet.
+- **Account → API Keys → Generate** a key with permissions to **create and view invoices** on that store.
+- Note your **Store ID** (Store → Settings → general).
+- **Store → Settings → Webhooks → Create**: URL `https://antivirus.adamun8n.online/webhook/btcpay`,
+  event **Invoice Settled**, and set a **secret** (copy it).
+
+### 3. Add these to the Cloudflare Worker (Variables and Secrets)
+
+| Name | Type | Value |
+|---|---|---|
+| `BTCPAY_URL` | Text | your instance, e.g. `https://btcpay.yourdomain.com` |
+| `BTCPAY_STORE_ID` | Text | your BTCPay store id |
+| `BTCPAY_API_KEY` | **Secret** | the Greenfield API key from step 2 |
+| `BTCPAY_WEBHOOK_SECRET` | **Secret** | the webhook secret from step 2 |
+| `BTCPAY_CURRENCY` | Text | optional, defaults to `USD` |
+| `ISSUE_SECRET` | **Secret** | same as in Part A |
+
+**Deploy.** Once `BTCPAY_URL` is set, a **Pay with crypto (Bitcoin)** button appears in the checkout modal.
+
+### 4. Test
+Create a cheap test plan (or use testnet), buy with crypto, and confirm the key emails out and appears in
+**admin → Keys** with note `btcpay <invoice-id>`.
+
+---
+
+## One more backend step (do once, for both)
+
+Your Apps Script needs the latest `backend/Code.gs` so webhook retries can't double-issue a key
+(idempotency via `order_ref`). Open the Apps Script project → replace its code with `backend/Code.gs` →
+Save → **Deploy → New deployment** (or Manage deployments → edit → new version).
+*(Ask me and I'll do this in the browser for you.)*
+
+---
+
+## Managing keys & sales
+- **See / revoke / reset keys:** admin page → Keys table (note shows the order ref per sale).
+- **Move a key to a new PC:** admin → find the key → **Reset devices** → buyer re-activates.
+- **Change prices/plans:** admin → Plans → edit → Save (store updates instantly).
+- You never pre-generate keys for Flutterwave/BTCPay — they're minted automatically per sale.
+
+---
+
+## Alternatives (also supported, no extra code)
+- **Lemon Squeezy / Gumroad:** paste a product link into admin → Plans → **payment_link**. If no
+  Flutterwave/BTCPay is configured, the Buy button uses that link. Lemon Squeezy's webhook is also wired
+  (`/webhook/lemonsqueezy`, needs `LEMON_WEBHOOK_SECRET` + `ISSUE_SECRET`). Starter key batches for the
+  "upload your own keys" method are in `backend/keys/gumroad/`.
+
+## Worker secrets — quick reference
+Set under Workers & Pages → adatech-store → Settings → Variables and Secrets. Mark the sensitive ones as
+**Secret (encrypted)**. The store reads only the public `FLW_PUBLIC_KEY`/`FLW_CURRENCY`/`BTCPAY_URL`
+presence via `/config.json`; all real secrets stay server-side and are never sent to the browser or the app.
