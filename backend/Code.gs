@@ -51,6 +51,7 @@ function doGet(e) {
   // Lightweight JSON endpoints, used by the Cloudflare-served pages so they can
   // show live data without embedding Apps Script's sandboxed HTML.
   if (param.data === 'plans') return json({ ok: true, plans: publicPlans() });
+  if (param.data === 'branding') return json({ ok: true, brand: getBrand() });
 
   const page = param.page || 'store';
   if (page === 'admin') {
@@ -296,9 +297,31 @@ function handleAdmin(body) {
       return { ok: extendKey(String(body.key), Number(body.days) || 0) };
     case 'save_plan':
       return { ok: savePlan(body.plan) };
+    case 'get_settings':
+      return { ok: true, brand: getBrand() };
+    case 'set_settings':
+      return { ok: setBrand(body.brand || {}), brand: getBrand() };
     default:
       return { ok: false, error: 'unknown op' };
   }
+}
+
+/* Branding (store name / tagline / logo) — editable from the admin page,
+ * persisted in Script Properties. The storefront reads it via ?data=branding. */
+function getBrand() {
+  const p = PropertiesService.getScriptProperties();
+  return {
+    name: p.getProperty('BRAND_NAME') || 'Adatech',
+    tagline: p.getProperty('BRAND_TAGLINE') || '',
+    logo: p.getProperty('BRAND_LOGO') || ''
+  };
+}
+function setBrand(b) {
+  const p = PropertiesService.getScriptProperties();
+  if (b.name != null) p.setProperty('BRAND_NAME', String(b.name).slice(0, 60));
+  if (b.tagline != null) p.setProperty('BRAND_TAGLINE', String(b.tagline).slice(0, 200));
+  if (b.logo != null) p.setProperty('BRAND_LOGO', String(b.logo).slice(0, 8000));
+  return true;
 }
 
 function setKeyStatus(key, status) {

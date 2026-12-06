@@ -25,9 +25,11 @@ export default {
 
     // Public (non-secret) front-end config: which pay methods are enabled.
     if (method === "GET" && path === "/config.json") {
+      const fxRate = await getFxRate(env);
       return json200({
         paystackPublicKey: (env && env.PAYSTACK_PUBLIC_KEY) || "",
         paystackCurrency: (env && env.PAYSTACK_CURRENCY) || "NGN",
+        fxRate: fxRate,
         flwPublicKey: (env && env.FLW_PUBLIC_KEY) || "",
         flwCurrency: (env && env.FLW_CURRENCY) || "USD",
         btcpay: !!(env && env.BTCPAY_URL),
@@ -56,6 +58,36 @@ export default {
     return proxy(request, url);
   },
 };
+
+/* ====================  LIVE FX (USD -> charge currency)  ====================
+ * Prices are stored/displayed in USD; Paystack charges in your account currency
+ * (e.g. GHS). We convert at the latest USD->currency rate so the buyer pays the
+ * right local amount. The rate is cached per isolate for 6h. To pin a rate
+ * manually, set the Worker variable FX_RATE (a number); that overrides the feed.
+ */
+let FX_CACHE = { cur: "", rate: 0, ts: 0 };
+async function getFxRate(env) {
+  const cur = (((env && env.PAYSTACK_CURRENCY) || "USD") + "").toUpperCase();
+  if (cur === "USD") return 1;
+  const override = env && env.FX_RATE ? Number(env.FX_RATE) : 0;
+  if (override > 0) return override;
+  const now = Date.now();
+  if (FX_CACHE.cur === cur && FX_CACHE.rate > 0 && now - FX_CACHE.ts < 6 * 3600 * 1000) {
+    return FX_CACHE.rate;
+  }
+  try {
+    const r = await fetch("https://open.er-api.com/v6/latest/USD", { cf: { cacheTtl: 3600 } });
+    const j = await r.json();
+    const rate = j && j.rates && Number(j.rates[cur]);
+    if (rate && rate > 0) {
+      FX_CACHE = { cur: cur, rate: rate, ts: now };
+      return rate;
+    }
+  } catch (e) {}
+  if (FX_CACHE.cur === cur && FX_CACHE.rate > 0) return FX_CACHE.rate; // stale is better than nothing
+  const defaults = { GHS: 15.5, NGN: 1600, ZAR: 18, KES: 129 };
+  return defaults[cur] || 1;
+}
 
 /* ====================  LEMON SQUEEZY WEBHOOK  ====================
  * Set these as Worker Variables & Secrets (encrypted) in the Cloudflare dashboard:
@@ -485,7 +517,8 @@ const STORE_HTML = `<!DOCTYPE html>
   .plan h3{margin:0 0 4px;font-size:19px}
   .plan .price{font-size:38px;font-weight:800;margin:8px 0 2px;letter-spacing:-1px}
   .plan .price small{font-size:14px;color:var(--muted);font-weight:500}
-  .plan .per{color:var(--muted);font-size:13px;margin-bottom:14px}
+  .plan .per{color:var(--muted);font-size:13px;margin-bottom:6px}
+  .plan .conv{color:var(--accent2);font-size:12.5px;font-weight:600;margin-bottom:12px}
   .plan ul{list-style:none;padding:0;margin:8px 0 20px;flex:1}
   .plan li{padding:7px 0;color:var(--muted);font-size:14px;display:flex;gap:9px;align-items:flex-start}
   .plan li svg{width:17px;height:17px;flex:none;margin-top:2px;stroke:var(--good);fill:none;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
@@ -583,7 +616,7 @@ const STORE_HTML = `<!DOCTYPE html>
 <body>
 
 <nav><div class="wrap">
-  <a class="brand" href="#top"><span class="logo">&#128737;</span> Adatech</a>
+  <a class="brand" href="#top"><span class="logo" id="brandLogo">&#128737;</span> <span id="brandName">Adatech</span></a>
   <div class="navlinks">
     <a class="nl" href="#features">Features</a>
     <a class="nl" href="#pricing">Pricing</a>
@@ -596,7 +629,7 @@ const STORE_HTML = `<!DOCTYPE html>
 <header class="hero"><div class="wrap">
   <span class="pill">&#9889; Lightweight &middot; Real-time &middot; Made with Rust</span>
   <h1>Modern protection<br>that keeps your PC <span class="grad">safe & fast</span></h1>
-  <p class="lead">Adatech Antivirus guards Windows in real time — blocking malware, ransomware, and phishing without slowing you down. Install in seconds, protected for good.</p>
+  <p class="lead"><span id="brandLead">Adatech Antivirus</span> guards Windows in real time — blocking malware, ransomware, and phishing without slowing you down. Install in seconds, protected for good.</p>
   <div class="cta">
     <a class="btn" id="herodl">&#11015; Download for Windows</a>
     <a class="btn ghost" href="#pricing">See plans &amp; pricing</a>
@@ -608,7 +641,7 @@ const STORE_HTML = `<!DOCTYPE html>
   </div>
 
   <div class="appshot"><div class="appwin">
-    <div class="titlebar"><span class="tdot r"></span><span class="tdot y"></span><span class="tdot g"></span><span class="ttitle">&#128737; Adatech Antivirus</span></div>
+    <div class="titlebar"><span class="tdot r"></span><span class="tdot y"></span><span class="tdot g"></span><span class="ttitle" id="brandMock">&#128737; Adatech Antivirus</span></div>
     <div class="appbody">
       <aside class="appnav">
         <span class="navi active"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span>
@@ -711,6 +744,7 @@ const STORE_HTML = `<!DOCTYPE html>
 <div class="backdrop" id="mBackdrop"><div class="modal">
   <span class="x" onclick="closeBuy()">&times;</span>
   <h3 id="mTitle">Buy</h3>
+  <div id="mPrice" style="font-weight:700;font-size:15px;margin:2px 0 6px"></div>
   <p class="note">Enter your email &mdash; your licence key is sent there instantly after payment.</p>
   <input id="mEmail" type="email" placeholder="you@email.com" autocomplete="email">
   <div class="methods" id="mMethods"></div>
@@ -718,7 +752,7 @@ const STORE_HTML = `<!DOCTYPE html>
 </div></div>
 
 <footer><div class="wrap">
-  <span>&copy; Adatech &bull; Signed, device-locked protection for Windows</span>
+  <span>&copy; <span id="brandFoot">Adatech</span> &bull; Signed, device-locked protection for Windows</span>
   <span><a href="#features">Features</a> &nbsp;&middot;&nbsp; <a href="#pricing">Pricing</a> &nbsp;&middot;&nbsp; <a id="footdl" href="#download">Download</a></span>
 </div></footer>
 
@@ -729,7 +763,10 @@ const STORE_HTML = `<!DOCTYPE html>
   function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];});}
   var CHECK='<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>';
   function curSym(){var c=((CFG.paystackPublicKey&&CFG.paystackCurrency)||(CFG.flwPublicKey&&CFG.flwCurrency)||'USD');var m={NGN:'\\u20a6',GHS:'GH\\u20b5',USD:'$',ZAR:'R',KES:'KSh',EUR:'\\u20ac',GBP:'\\u00a3'};return m[c]||(c+' ');}
-  var CFG={paystackPublicKey:'',paystackCurrency:'NGN',flwPublicKey:'',flwCurrency:'USD',btcpay:false};
+  function willConvert(){return !!(CFG.fxRate&&CFG.fxRate!==1&&CFG.paystackPublicKey&&CFG.paystackCurrency&&CFG.paystackCurrency!=='USD');}
+  function localAmount(usd){var v=usd*CFG.fxRate;return v>=50?String(Math.round(v)):v.toFixed(2);}
+  function fmtConv(usd){if(!(usd>0)||!willConvert())return '';return '\\u2248 '+curSym()+localAmount(usd)+' today';}
+  var CFG={paystackPublicKey:'',paystackCurrency:'NGN',fxRate:1,flwPublicKey:'',flwCurrency:'USD',btcpay:false};
   var PLANS=[];
   function planById(id){for(var i=0;i<PLANS.length;i++){if(String(PLANS[i].plan_id)===String(id))return PLANS[i];}return null;}
   function hasPay(){return !!(CFG.paystackPublicKey||CFG.flwPublicKey||CFG.btcpay);}
@@ -747,7 +784,8 @@ const STORE_HTML = `<!DOCTYPE html>
       var seats=(Number(p.max_devices)||1)+' device'+((Number(p.max_devices)||1)>1?'s':'');
       var base=['<li>'+CHECK+'<span>'+dur+'</span></li>','<li>'+CHECK+'<span>'+seats+'</span></li>'];
       var extra=feats.map(function(f){return '<li>'+CHECK+'<span>'+esc(f)+'</span></li>';});
-      var pr=p.price; var price=(pr===''||pr==null)?'Free':(isNaN(Number(pr))?String(pr):curSym()+pr);
+      var pr=p.price; var price=(pr===''||pr==null)?'Free':(isNaN(Number(pr))?String(pr):'$'+pr);
+      var convStr=(price==='Free')?'':fmtConv(Number(pr));
       var buy;
       if(price==='Free'){buy='<a class="btn ghost" style="width:100%" href="'+esc(DL)+'">Download free trial</a>';}
       else if(hasPay()){buy='<button class="btn buybtn" style="width:100%" data-plan="'+esc(p.plan_id)+'">Buy now</button>';}
@@ -758,6 +796,7 @@ const STORE_HTML = `<!DOCTYPE html>
         '<h3>'+esc(p.display_name)+'</h3>'+
         '<div class="price">'+esc(price)+(price==='Free'?'':'<small></small>')+'</div>'+
         '<div class="per">'+per+'</div>'+
+        (convStr?'<div class="conv">'+convStr+'</div>':'')+
         '<ul>'+base.concat(extra).join('')+'</ul>'+buy+'</div>';
     }).join('');
     Array.prototype.forEach.call(document.querySelectorAll('.buybtn'),function(b){
@@ -770,13 +809,32 @@ const STORE_HTML = `<!DOCTYPE html>
     }).catch(function(){document.getElementById('plans').textContent='Could not load plans.';});
   }
   fetch('/config.json').then(function(r){return r.json();}).then(function(c){
-    if(c){CFG.paystackPublicKey=c.paystackPublicKey||'';CFG.paystackCurrency=c.paystackCurrency||'NGN';CFG.flwPublicKey=c.flwPublicKey||'';CFG.flwCurrency=c.flwCurrency||'USD';CFG.btcpay=!!c.btcpay;}
+    if(c){CFG.paystackPublicKey=c.paystackPublicKey||'';CFG.paystackCurrency=c.paystackCurrency||'NGN';CFG.fxRate=Number(c.fxRate)||1;CFG.flwPublicKey=c.flwPublicKey||'';CFG.flwCurrency=c.flwCurrency||'USD';CFG.btcpay=!!c.btcpay;}
   }).catch(function(){}).then(loadPlans);
+
+  /* ---- branding (name + logo), editable from the admin page ---- */
+  function applyBrand(b){
+    if(!b)return;
+    var nm=(b.name||'Adatech').trim()||'Adatech';
+    function setTxt(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+    setTxt('brandName',nm); setTxt('brandFoot',nm); setTxt('brandLead',nm+' Antivirus');
+    document.title=nm+' Antivirus \\u2014 Modern protection for Windows';
+    var mock=document.getElementById('brandMock'); if(mock)mock.textContent='\\ud83d\\udee1\\ufe0f '+nm+' Antivirus';
+    if(b.logo){
+      var src=esc(b.logo);
+      var lg=document.getElementById('brandLogo');
+      if(lg){lg.innerHTML='<img src="'+src+'" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:7px">';lg.style.background='transparent';}
+      if(mock){mock.innerHTML='<img src="'+src+'" alt="" style="width:16px;height:16px;object-fit:contain;vertical-align:-3px"> '+esc(nm)+' Antivirus';}
+    }
+  }
+  fetch('?data=branding').then(function(r){return r.json();}).then(function(d){applyBrand(d&&d.brand);}).catch(function(){});
 
   /* ---- checkout modal ---- */
   function openBuy(planId){
     var p=planById(planId); if(!p)return;
     document.getElementById('mTitle').textContent='Buy '+(p.display_name||planId);
+    var _usd=amountNumber(p); var _conv=fmtConv(_usd);
+    document.getElementById('mPrice').textContent='You pay $'+_usd+(_conv?' ('+_conv.replace(' today','')+')':'');
     document.getElementById('mEmail').value='';
     var msg=document.getElementById('mMsg'); msg.textContent=''; msg.style.color='';
     var box=document.getElementById('mMethods'); var h='';
@@ -810,7 +868,7 @@ const STORE_HTML = `<!DOCTYPE html>
     var ref='ADA-'+Date.now()+'-'+Math.floor(Math.random()*1000000);
     var handler=PaystackPop.setup({
       key:CFG.paystackPublicKey, email:email,
-      amount:Math.round(amountNumber(p)*100), currency:CFG.paystackCurrency||'NGN', ref:ref,
+      amount:Math.round(amountNumber(p)*(CFG.fxRate||1)*100), currency:CFG.paystackCurrency||'NGN', ref:ref,
       metadata:{plan:p.plan_id, custom_fields:[{display_name:'Plan',variable_name:'plan',value:p.plan_id}]},
       callback:function(){var m=document.getElementById('mMsg');m.style.color='#4ade80';m.textContent='Payment received. Your licence key is on its way to '+email+'.';},
       onClose:function(){}
@@ -907,6 +965,22 @@ const ADMIN_HTML = `<!DOCTYPE html>
       <button class="btn ghost" onclick="addPlan()" style="margin-top:10px">+ Add plan</button>
     </div>
 
+    <h2>Branding (store name &amp; logo)</h2>
+    <div class="card">
+      <div class="row" style="margin-bottom:8px">
+        <input id="brName" placeholder="Brand name (e.g. Adatech)" style="flex:1;min-width:200px">
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <input id="brLogo" placeholder="Logo image URL (https://... or data:image/...)" style="flex:1;min-width:300px">
+      </div>
+      <div class="row" style="align-items:center">
+        <button class="btn" onclick="saveBrand()">Save branding</button>
+        <span class="muted" id="brMsg"></span>
+        <span id="brPrev" style="margin-left:auto;display:inline-flex;align-items:center;gap:8px"></span>
+      </div>
+      <p class="muted" style="margin-top:10px">Put your real logo anywhere public (e.g. commit it to your GitHub repo and use the <b>raw</b> file URL, or any image host), then paste the URL above. You can also paste a <code>data:image/...</code> URI for a small logo. Leave it blank to use the default shield. Changes show on the store right away.</p>
+    </div>
+
     <h2>Generate keys</h2>
     <div class="card">
       <div class="row">
@@ -946,8 +1020,28 @@ const ADMIN_HTML = `<!DOCTYPE html>
       document.getElementById('app').style.display='block';
       STATE=d;
       document.getElementById('stat').textContent=d.keys.length+' keys \\u00b7 '+d.devices+' device activation(s)';
-      renderPlans(d.plans); renderKeys(d.keys); fillPlanSelect(d.plans);
+      renderPlans(d.plans); renderKeys(d.keys); fillPlanSelect(d.plans); loadBrand();
     }).catch(function(){document.getElementById('loginMsg').textContent='Could not reach the server.';});
+  }
+
+  function brPreview(b){
+    var p=document.getElementById('brPrev'); if(!p)return;
+    var nm=esc((b&&b.name)||'Adatech');
+    var logo=(b&&b.logo)?'<img src="'+esc(b.logo)+'" alt="" style="width:26px;height:26px;object-fit:contain;border-radius:6px">':'\\ud83d\\udee1\\ufe0f';
+    p.innerHTML=logo+' <b>'+nm+'</b>';
+  }
+  function loadBrand(){
+    call('get_settings').then(function(d){
+      if(d&&d.ok&&d.brand){document.getElementById('brName').value=d.brand.name||'';document.getElementById('brLogo').value=d.brand.logo||'';brPreview(d.brand);}
+    }).catch(function(){});
+  }
+  function saveBrand(){
+    var brand={name:document.getElementById('brName').value.trim(),logo:document.getElementById('brLogo').value.trim()};
+    document.getElementById('brMsg').textContent='Saving\\u2026';
+    call('set_settings',{brand:brand}).then(function(d){
+      if(d&&d.ok){document.getElementById('brMsg').textContent='Saved \\u2713 (refresh the store to see it)';brPreview(d.brand||brand);}
+      else document.getElementById('brMsg').textContent=(d&&d.error)||'Save failed';
+    }).catch(function(){document.getElementById('brMsg').textContent='Could not reach the server.';});
   }
 
   function renderPlans(plans){
