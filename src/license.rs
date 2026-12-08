@@ -139,10 +139,31 @@ pub fn device_id() -> String {
 
 /// A friendly device label (computer name) so the admin can tell devices apart.
 pub fn device_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "PC".to_string())
+    // Windows sets COMPUTERNAME; Unix shells usually export HOSTNAME.
+    for var in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(s) = std::env::var(var) {
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        // Fall back to the kernel hostname via /etc/hostname or `hostname`.
+        if let Ok(s) = std::fs::read_to_string("/etc/hostname") {
+            let s = s.trim().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+        if let Ok(out) = util::command("hostname").output() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    "PC".to_string()
 }
 
 #[cfg(windows)]
@@ -156,7 +177,39 @@ fn machine_guid() -> Option<String> {
     key.get_value::<String, _>("MachineGuid").ok()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn machine_guid() -> Option<String> {
+    // Stable per-install machine id maintained by systemd / dbus.
+    for p in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        if let Ok(s) = std::fs::read_to_string(p) {
+            let s = s.trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn machine_guid() -> Option<String> {
+    // Hardware UUID from IOKit, parsed out of ioreg output.
+    let out = util::command("ioreg").args(["-rd1", "-c", "IOPlatformExpertDevice"]).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if line.contains("IOPlatformUUID") {
+            if let Some(start) = line.find('"').and_then(|_| line.rfind("= \"")) {
+                let rest = &line[start + 3..];
+                if let Some(end) = rest.find('"') {
+                    return Some(rest[..end].to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn machine_guid() -> Option<String> {
     None
 }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-icon foreground: a white shield with a check, drawn within the
+     inner 72x72 safe zone of the 108x108 adaptive canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,26 L78,35 L78,55 C78,70 68,80 54,86 C40,80 30,70 30,55 L30,35 Z" />
+    <path
+        android:strokeColor="#2563EB"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M44,55 L51,62 L66,45" />
+</vector>

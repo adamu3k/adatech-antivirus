@@ -2,13 +2,29 @@
 
 Fast, modern malware protection written in Rust.
 
-## Build & install
+## Platforms
+
+- **Windows, Linux and macOS** — one portable Rust codebase (CLI `adatech` +
+  desktop app `adatech-gui`). Each platform's install integration (shortcuts,
+  start-at-login, notifications) is handled natively. Releases for all three are
+  built automatically by **GitHub Actions** (`.github/workflows/release.yml`),
+  since the binaries can't be cross-compiled from a single machine.
+- **Android** — a separate native Kotlin/Jetpack Compose app under
+  [`android/`](android/README.md) that shares the same license backend. Built in
+  CI (`.github/workflows/android.yml`). Android's sandbox means it scans
+  accessible files + installed-app reputation rather than the whole system.
+
+## Build & install (desktop)
 
 ```powershell
-cargo build --release                      # -> adatech.exe (CLI) + adatech-gui.exe (desktop app)
+cargo build --release                      # -> adatech / adatech-gui (.exe on Windows)
 cargo test --release                       # unit tests
-.\target\release\adatech.exe install       # per-user install, shortcuts, start with Windows, launch
+./target/release/adatech install           # per-user install: shortcuts, start at login, launch
 ```
+
+On Linux the desktop app needs GTK/X11/app-indicator dev libraries (see the CI
+workflow for the exact `apt` list); the install step writes a `.desktop` launcher
+and an XDG autostart entry. On macOS it registers a LaunchAgent for login start.
 
 The desktop app (`adatech-gui.exe`) has a dashboard window and a system-tray shield icon (green = protected,
 orange = attention, red = threats). Closing the window keeps it protecting in the tray; right-click the tray icon

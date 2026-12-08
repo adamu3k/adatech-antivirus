@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base application theme. Compose drives the real UI colors; this just
+         provides a sane window background and status-bar appearance at launch. -->
+    <style name="Theme.Adatech" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/brand_dark</item>
+        <item name="android:windowBackground">@color/white</item>
+    </style>
+</resources>
